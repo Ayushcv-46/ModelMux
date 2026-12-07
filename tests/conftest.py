@@ -33,7 +33,13 @@ def legacy_tests_auth_override(request):
     file_name = request.node.fspath.basename if hasattr(request.node, "fspath") else ""
 
     # Do NOT override when running tests specifically designed to test authentication or per-key rate limits
-    if "test_auth" in file_name or "test_api_keys" in file_name or "test_rate_limit" in file_name or "auth" in node_name:
+    if (
+        "test_auth" in file_name
+        or "test_api_keys" in file_name
+        or "test_rate_limit" in file_name
+        or "test_cache_read_write" in file_name
+        or "auth" in node_name
+    ):
         yield
         return
 

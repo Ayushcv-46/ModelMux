@@ -14,6 +14,7 @@ class ChatRequest(BaseModel):
     model: str | None = None
     max_tokens: int = Field(default=256, ge=1, le=4096)
     temperature: float = Field(default=1.0, ge=0, le=2)
+    force_cache: bool = False
 
 
 class ChatResponse(BaseModel):
@@ -23,6 +24,7 @@ class ChatResponse(BaseModel):
     tokens_in: int = Field(ge=0)
     tokens_out: int = Field(ge=0)
     latency_ms: float = Field(ge=0)
+    cache_hit: bool = False
 
 
 class AttemptLog(BaseModel):
@@ -47,6 +49,7 @@ class RequestLogResponse(BaseModel):
     tokens_out: int
     routing_decision: str | None = None
     attempts: list[dict[str, Any]] | None = None
+    cache_hit: bool = False
 
     model_config = {"from_attributes": True}
 

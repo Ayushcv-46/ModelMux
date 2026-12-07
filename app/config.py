@@ -80,10 +80,16 @@ class RedisConfig(BaseModel):
     connect_timeout: float = 2.0
 
 
+class CacheConfig(BaseModel):
+    enabled: bool = True
+    ttl_seconds: int = 300
+
+
 class AppConfig(BaseModel):
     routing: RoutingConfig = Field(default_factory=RoutingConfig)
     reliability: ReliabilityConfig = Field(default_factory=ReliabilityConfig)
     redis: RedisConfig = Field(default_factory=RedisConfig)
+    cache: CacheConfig = Field(default_factory=CacheConfig)
     providers: dict[str, ProviderConfig] = Field(default_factory=dict)
 
     def get_provider_timeout(self, provider_name: str, default: float = 30.0) -> float:

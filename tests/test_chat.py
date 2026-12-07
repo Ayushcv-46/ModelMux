@@ -73,7 +73,7 @@ def test_chat_returns_200():
 
 def test_chat_response_has_correct_keys():
     body = chat(fast()).json()
-    assert set(body.keys()) == {"text", "provider", "model", "tokens_in", "tokens_out", "latency_ms"}
+    assert set(body.keys()) == {"text", "provider", "model", "tokens_in", "tokens_out", "latency_ms", "cache_hit"}
 
 
 def test_chat_response_validates_as_chat_response():

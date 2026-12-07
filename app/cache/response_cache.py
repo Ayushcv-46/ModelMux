@@ -1,19 +1,20 @@
 """
-Deterministic Cache Key Builder (Day 38).
+Deterministic Cache Key Builder & Response Cache (Days 38 & 39).
 
-Builds tenant-scoped, provider- and model-aware SHA-256 cache keys from:
-- tenant_id (cache isolation across tenants)
-- provider (normalized provider name)
-- model (exact model version or requested model)
-- messages (ordered role/content list)
-- temperature (normalized float)
-- max_tokens (int)
+Day 38:
+- Builds tenant-scoped, provider- and model-aware SHA-256 cache keys.
+
+Day 39:
+- Redis-backed exact-match response cache with configurable TTL.
+- Skips caching when temperature > 0 unless explicitly forced.
+- Never caches failures or empty/unfinished responses.
 """
 
 import hashlib
 import json
+from typing import Any
 
-from app.schemas import ChatRequest
+from app.schemas import ChatRequest, ChatResponse
 
 
 def serialize_cache_payload(
@@ -57,3 +58,78 @@ def build_cache_key(
     )
     digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
     return f"{prefix}{digest}"
+
+
+class ResponseCache:
+    """Redis-backed exact-match response cache with TTL and safety guards (Day 39)."""
+
+    def __init__(
+        self,
+        redis_client: Any,
+        ttl_seconds: int = 300,
+        enabled: bool = True,
+    ) -> None:
+        self.redis = redis_client
+        self.ttl_seconds = int(ttl_seconds)
+        self.enabled = bool(enabled)
+
+    @staticmethod
+    def is_cacheable(request: ChatRequest, enabled: bool = True) -> bool:
+        """
+        Determine whether a request is eligible for response caching.
+
+        Caching is enabled only when:
+        - Caching is globally enabled, AND
+        - temperature <= 0 (deterministic) OR request.force_cache is True.
+        """
+        if not enabled:
+            return False
+        return float(request.temperature) <= 0.0 or bool(request.force_cache)
+
+    async def get(self, key: str) -> ChatResponse | None:
+        """Fetch a cached ChatResponse from Redis by key, returning None on miss."""
+        if not self.enabled or self.redis is None:
+            return None
+
+        raw = await self.redis.get(key)
+        if not raw:
+            return None
+
+        data = json.loads(raw)
+        data["cache_hit"] = True
+        return ChatResponse(**data)
+
+    async def set(
+        self,
+        key: str,
+        response: ChatResponse,
+        ttl_seconds: int | None = None,
+    ) -> bool:
+        """
+        Store a complete, successful ChatResponse in Redis with a TTL.
+
+        Skips empty/unfinished responses or non-positive TTLs.
+        """
+        if not self.enabled or self.redis is None:
+            return False
+        if not response.text or not response.text.strip():
+            return False
+
+        ttl = self.ttl_seconds if ttl_seconds is None else int(ttl_seconds)
+        if ttl <= 0:
+            return False
+
+        payload = json.dumps(
+            {
+                "text": response.text,
+                "provider": response.provider,
+                "model": response.model,
+                "tokens_in": response.tokens_in,
+                "tokens_out": response.tokens_out,
+                "latency_ms": response.latency_ms,
+            },
+            separators=(",", ":"),
+            ensure_ascii=False,
+        )
+        await self.redis.set(key, payload, ex=ttl)
+        return True

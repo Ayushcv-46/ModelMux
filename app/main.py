@@ -19,6 +19,7 @@ from app.auth import (
     hash_api_key,
     verify_admin_secret,
 )
+from app.cache import ResponseCache, build_cache_key
 from app.config import load_yaml_config, settings
 from app.db import ApiKey, RequestLog, get_db, init_db
 from app.errors import ProviderError
@@ -108,6 +109,19 @@ def get_http_client(request: Request) -> httpx.AsyncClient | None:
 def get_redis(request: Request) -> aioredis.Redis | None:
     """Return the shared Async Redis client from app.state, or None if unavailable."""
     return getattr(request.app.state, "redis", None)
+
+
+def get_response_cache(request: Request) -> ResponseCache | None:
+    """Return a Redis-backed ResponseCache when Redis is connected, or None if unavailable."""
+    redis_client = getattr(request.app.state, "redis", None)
+    if redis_client is None:
+        return None
+    cfg = load_yaml_config()
+    return ResponseCache(
+        redis_client=redis_client,
+        ttl_seconds=cfg.cache.ttl_seconds,
+        enabled=cfg.cache.enabled,
+    )
 
 
 def get_rate_limiter(request: Request) -> RateLimiter | InMemoryRateLimiter:
@@ -280,12 +294,14 @@ async def chat(
     req: Request = None,
     api_key: ApiKey = Depends(get_current_api_key),
     limiter: RateLimiter | InMemoryRateLimiter = Depends(get_rate_limiter),
+    cache: ResponseCache | None = Depends(get_response_cache),
     provider: BaseProvider = Depends(get_provider),
     router: Router = Depends(get_router),
     db: Session = Depends(get_db),
 ) -> ChatResponse:
     """
-    Accept a ChatRequest, forward it to the active provider selected by the router,
+    Accept a ChatRequest, check exact-match response cache before routing,
+    forward cache misses to the active provider selected by the router,
     log the outcome (success or failure) to the database,
     and return the ChatResponse.
     Protected by API Key authentication and per-key rate limiting.
@@ -317,13 +333,47 @@ async def chat(
         if req and hasattr(req, "headers") and req.headers.get("x-request-id")
         else f"req_{uuid.uuid4().hex[:12]}"
     )
+    tenant_id = (api_key.tenant_id or api_key.name) if isinstance(api_key, ApiKey) else "default"
+    cfg = load_yaml_config()
+
+    # Step 1: Check Redis cache before routing (only when safe: temp <= 0 or force_cache)
+    cacheable = cache is not None and ResponseCache.is_cacheable(request, enabled=cache.enabled)
+    cache_key = (
+        build_cache_key(request, tenant_id=tenant_id, model=request.model)
+        if cacheable
+        else None
+    )
+    if cache is not None and cache_key is not None:
+        cached_response = await cache.get(cache_key)
+        if cached_response is not None:
+            elapsed_ms = round((time.perf_counter() - start_time) * 1000, 3)
+            cached_response.latency_ms = elapsed_ms
+            cached_response.cache_hit = True
+
+            log_entry = RequestLog(
+                request_id=request_id,
+                tenant_id=tenant_id,
+                provider=cached_response.provider,
+                model=cached_response.model,
+                status="success",
+                latency_ms=int(elapsed_ms),
+                tokens_in=cached_response.tokens_in,
+                tokens_out=cached_response.tokens_out,
+                routing_decision="cache",
+                attempts=[],
+                cache_hit=True,
+            )
+            db.add(log_entry)
+            db.commit()
+
+            return cached_response
+
     routing_decision = (
         getattr(router.strategy, "name", router.strategy.__class__.__name__)
         if router and hasattr(router, "strategy")
         else "Direct"
     )
 
-    cfg = load_yaml_config()
     if get_provider in app.dependency_overrides:
         candidate_providers = [provider]
     elif router:
@@ -331,7 +381,6 @@ async def chat(
     else:
         candidate_providers = [provider]
 
-    tenant_id = api_key.tenant_id if isinstance(api_key, ApiKey) else "default"
     attempts_log: list[dict] = []
     try:
         response = await execute_fallback_chain(
@@ -340,7 +389,12 @@ async def chat(
             cfg=cfg,
             attempts_log=attempts_log,
         )
+        response.cache_hit = False
         latency_ms = int((time.perf_counter() - start_time) * 1000)
+
+        # Store successful response in cache with TTL from config
+        if cache is not None and cache_key is not None:
+            await cache.set(cache_key, response, ttl_seconds=cfg.cache.ttl_seconds)
 
         # Log successful completion
         log_entry = RequestLog(
@@ -354,6 +408,7 @@ async def chat(
             tokens_out=response.tokens_out,
             routing_decision=routing_decision,
             attempts=attempts_log,
+            cache_hit=False,
         )
         db.add(log_entry)
         db.commit()
@@ -366,7 +421,7 @@ async def chat(
         # Estimate input tokens from prompt even on failure
         tokens_in = sum(len(m.content.split()) for m in request.messages)
 
-        # Log failure with error type (ensure provider is never None)
+        # Log failure with error type (ensure provider is never None); never cache failures
         log_entry = RequestLog(
             request_id=request_id,
             tenant_id=tenant_id,
@@ -378,6 +433,7 @@ async def chat(
             tokens_out=0,
             routing_decision=routing_decision,
             attempts=attempts_log,
+            cache_hit=False,
         )
         db.add(log_entry)
         db.commit()

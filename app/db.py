@@ -34,6 +34,7 @@ class RequestLog(Base):
     routing_decision: Mapped[str | None] = mapped_column(String(50), nullable=True)
     attempts: Mapped[list[dict] | None] = mapped_column(JSON, nullable=True, default=list)
     tenant_id: Mapped[str | None] = mapped_column(String(50), nullable=True, index=True)
+    cache_hit: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
 
 class ApiKey(Base):
@@ -76,6 +77,8 @@ def init_db(target_engine=None) -> None:
                 conn.execute(text("ALTER TABLE requests ADD COLUMN attempts JSON"))
             if "tenant_id" not in columns:
                 conn.execute(text("ALTER TABLE requests ADD COLUMN tenant_id VARCHAR(50)"))
+            if "cache_hit" not in columns:
+                conn.execute(text("ALTER TABLE requests ADD COLUMN cache_hit BOOLEAN NOT NULL DEFAULT 0"))
             conn.commit()
 
 

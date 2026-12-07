@@ -17,6 +17,10 @@ redis:
   url: "redis://localhost:6379/0"
   connect_timeout: 2.0
 
+cache:
+  enabled: true
+  ttl_seconds: 300
+
 providers:
   groq:
     timeout_seconds: 30.0
