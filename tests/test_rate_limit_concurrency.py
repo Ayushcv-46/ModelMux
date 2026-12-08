@@ -108,6 +108,7 @@ async def test_200_parallel_requests_at_limit_50_allows_exactly_50(concurrency_d
         assert int(r.headers["Retry-After"]) >= 1
         assert r.headers["X-RateLimit-Remaining"] == "0"
 
+    concurrency_db.expire_all()
     assert concurrency_db.query(RequestLog).filter(RequestLog.tenant_id == "tenant-burst-50").count() == 50
 
 
@@ -171,6 +172,7 @@ async def test_concurrent_two_keys_isolation_and_exact_limits(concurrency_db):
     assert len(ok_b) == 20
     assert len(throttled_b) == 40
 
+    concurrency_db.expire_all()
     assert concurrency_db.query(RequestLog).filter(RequestLog.tenant_id == "tenant-a").count() == 50
     assert concurrency_db.query(RequestLog).filter(RequestLog.tenant_id == "tenant-b").count() == 20
 
