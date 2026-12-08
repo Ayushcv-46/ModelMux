@@ -1,3 +1,4 @@
+from typing import Literal
 import os
 from pathlib import Path
 from pydantic import BaseModel, Field
@@ -75,20 +76,29 @@ class ProviderConfig(BaseModel):
     models: list[str] = Field(default_factory=list)
 
 
+FailurePolicy = Literal["fail_open", "fail_closed"]
+
+
 class RedisConfig(BaseModel):
     url: str = "redis://localhost:6379/0"
     connect_timeout: float = 2.0
 
 
+class RateLimitConfig(BaseModel):
+    failure_policy: FailurePolicy = "fail_open"
+
+
 class CacheConfig(BaseModel):
     enabled: bool = True
     ttl_seconds: int = 300
+    failure_policy: FailurePolicy = "fail_open"
 
 
 class AppConfig(BaseModel):
     routing: RoutingConfig = Field(default_factory=RoutingConfig)
     reliability: ReliabilityConfig = Field(default_factory=ReliabilityConfig)
     redis: RedisConfig = Field(default_factory=RedisConfig)
+    rate_limit: RateLimitConfig = Field(default_factory=RateLimitConfig)
     cache: CacheConfig = Field(default_factory=CacheConfig)
     providers: dict[str, ProviderConfig] = Field(default_factory=dict)
 

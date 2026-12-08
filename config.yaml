@@ -17,9 +17,13 @@ redis:
   url: "redis://localhost:6379/0"
   connect_timeout: 2.0
 
+rate_limit:
+  failure_policy: fail_open  # options: fail_open, fail_closed
+
 cache:
   enabled: true
   ttl_seconds: 300
+  failure_policy: fail_open  # options: fail_open, fail_closed
 
 providers:
   groq:

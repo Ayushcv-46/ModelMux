@@ -19,7 +19,7 @@ from app.auth import (
     hash_api_key,
     verify_admin_secret,
 )
-from app.cache import ResponseCache, build_cache_key
+from app.cache import CacheUnavailableError, ResponseCache, build_cache_key
 from app.config import load_yaml_config, settings
 from app.db import ApiKey, RequestLog, get_db, init_db
 from app.errors import ProviderError
@@ -111,22 +111,25 @@ def get_redis(request: Request) -> aioredis.Redis | None:
     return getattr(request.app.state, "redis", None)
 
 
-def get_response_cache(request: Request) -> ResponseCache | None:
-    """Return a Redis-backed ResponseCache when Redis is connected, or None if unavailable."""
+def get_response_cache(request: Request) -> ResponseCache:
+    """Return a ResponseCache configured with YAML TTL, enabled flag, and failure policy."""
     redis_client = getattr(request.app.state, "redis", None)
-    if redis_client is None:
-        return None
     cfg = load_yaml_config()
     return ResponseCache(
         redis_client=redis_client,
         ttl_seconds=cfg.cache.ttl_seconds,
         enabled=cfg.cache.enabled,
+        failure_policy=cfg.cache.failure_policy,
     )
 
 
-def get_rate_limiter(request: Request) -> RateLimiter | InMemoryRateLimiter:
+def get_rate_limiter(request: Request) -> RateLimiter | InMemoryRateLimiter | None:
     """
-    Return a RateLimiter backed by Redis when connected, or an InMemoryRateLimiter fallback.
+    Return a RateLimiter backed by Redis when connected.
+
+    When Redis is unavailable:
+    - fail_open (default): fall back to InMemoryRateLimiter so requests continue.
+    - fail_closed: return None so callers reject with HTTP 503.
     """
     redis_client = getattr(request.app.state, "redis", None)
     if redis_client is not None:
@@ -135,6 +138,10 @@ def get_rate_limiter(request: Request) -> RateLimiter | InMemoryRateLimiter:
             limiter = RateLimiter(redis_client=redis_client)
             request.app.state.redis_rate_limiter = limiter
         return limiter
+
+    cfg = load_yaml_config()
+    if cfg.rate_limit.failure_policy == "fail_closed":
+        return None
 
     in_mem = getattr(request.app.state, "in_memory_limiter", None)
     if in_mem is None:
@@ -293,38 +300,57 @@ async def chat(
     response_obj: Response,
     req: Request = None,
     api_key: ApiKey = Depends(get_current_api_key),
-    limiter: RateLimiter | InMemoryRateLimiter = Depends(get_rate_limiter),
+    limiter: RateLimiter | InMemoryRateLimiter | None = Depends(get_rate_limiter),
     cache: ResponseCache | None = Depends(get_response_cache),
     provider: BaseProvider = Depends(get_provider),
     router: Router = Depends(get_router),
     db: Session = Depends(get_db),
 ) -> ChatResponse:
     """
-    Accept a ChatRequest, check exact-match response cache before routing,
-    forward cache misses to the active provider selected by the router,
-    log the outcome (success or failure) to the database,
-    and return the ChatResponse.
-    Protected by API Key authentication and per-key rate limiting.
+    Accept a ChatRequest, enforce per-key rate limiting, check exact-match response
+    cache before routing, forward cache misses to the active provider selected by the
+    router, log the outcome (success or failure) to the database, and return ChatResponse.
+    Protected by API Key authentication and configurable Redis failure policies.
     """
+    cfg = load_yaml_config()
+
     # Per-key rate limit check (runs immediately after Auth)
     if isinstance(api_key, ApiKey):
-        limit_per_min = float(max(1, api_key.rate_limit))
-        allowed, retry_after = await limiter.check(
-            key_id=api_key.id,
-            capacity=limit_per_min,
-            refill_rate=limit_per_min / 60.0,
-        )
-        if not allowed:
-            retry_seconds = str(max(1, math.ceil(retry_after)))
+        if limiter is None:
             raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail="Rate limit exceeded. Too many requests.",
-                headers={
-                    "Retry-After": retry_seconds,
-                    "X-RateLimit-Remaining": "0",
-                },
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Rate limiting service unavailable.",
             )
-        response_obj.headers["X-RateLimit-Remaining"] = str(limiter.last_remaining)
+        limit_per_min = float(max(1, api_key.rate_limit))
+        try:
+            allowed, retry_after = await limiter.check(
+                key_id=api_key.id,
+                capacity=limit_per_min,
+                refill_rate=limit_per_min / 60.0,
+            )
+        except Exception as exc:
+            logger.warning(
+                "Rate limiter check failed (%s): %s",
+                cfg.rate_limit.failure_policy,
+                exc,
+            )
+            if cfg.rate_limit.failure_policy == "fail_closed":
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Rate limiting service unavailable.",
+                ) from exc
+        else:
+            if not allowed:
+                retry_seconds = str(max(1, math.ceil(retry_after)))
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail="Rate limit exceeded. Too many requests.",
+                    headers={
+                        "Retry-After": retry_seconds,
+                        "X-RateLimit-Remaining": "0",
+                    },
+                )
+            response_obj.headers["X-RateLimit-Remaining"] = str(limiter.last_remaining)
 
     start_time = time.perf_counter()
     model_name = request.model or getattr(provider, "name", "unknown")
@@ -334,7 +360,6 @@ async def chat(
         else f"req_{uuid.uuid4().hex[:12]}"
     )
     tenant_id = (api_key.tenant_id or api_key.name) if isinstance(api_key, ApiKey) else "default"
-    cfg = load_yaml_config()
 
     # Step 1: Check Redis cache before routing (only when safe: temp <= 0 or force_cache)
     cacheable = cache is not None and ResponseCache.is_cacheable(request, enabled=cache.enabled)
@@ -344,7 +369,13 @@ async def chat(
         else None
     )
     if cache is not None and cache_key is not None:
-        cached_response = await cache.get(cache_key)
+        try:
+            cached_response = await cache.get(cache_key)
+        except CacheUnavailableError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Response cache unavailable.",
+            ) from exc
         if cached_response is not None:
             elapsed_ms = round((time.perf_counter() - start_time) * 1000, 3)
             cached_response.latency_ms = elapsed_ms
@@ -394,7 +425,13 @@ async def chat(
 
         # Store successful response in cache with TTL from config
         if cache is not None and cache_key is not None:
-            await cache.set(cache_key, response, ttl_seconds=cfg.cache.ttl_seconds)
+            try:
+                await cache.set(cache_key, response, ttl_seconds=cfg.cache.ttl_seconds)
+            except CacheUnavailableError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Response cache unavailable.",
+                ) from exc
 
         # Log successful completion
         log_entry = RequestLog(

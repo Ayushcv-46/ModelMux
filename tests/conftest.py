@@ -38,6 +38,7 @@ def legacy_tests_auth_override(request):
         or "test_api_keys" in file_name
         or "test_rate_limit" in file_name
         or "test_cache_read_write" in file_name
+        or "test_redis_failure_policy" in file_name
         or "auth" in node_name
     ):
         yield

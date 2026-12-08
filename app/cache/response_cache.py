@@ -1,5 +1,5 @@
 """
-Deterministic Cache Key Builder & Response Cache (Days 38 & 39).
+Deterministic Cache Key Builder & Response Cache (Days 38, 39 & 40).
 
 Day 38:
 - Builds tenant-scoped, provider- and model-aware SHA-256 cache keys.
@@ -8,13 +8,25 @@ Day 39:
 - Redis-backed exact-match response cache with configurable TTL.
 - Skips caching when temperature > 0 unless explicitly forced.
 - Never caches failures or empty/unfinished responses.
+
+Day 40:
+- Independent failure policy (`fail_open` vs `fail_closed`) when Redis is down.
 """
 
 import hashlib
 import json
-from typing import Any
+import logging
+from typing import Any, Literal
 
 from app.schemas import ChatRequest, ChatResponse
+
+logger = logging.getLogger(__name__)
+
+FailurePolicy = Literal["fail_open", "fail_closed"]
+
+
+class CacheUnavailableError(RuntimeError):
+    """Raised when Redis cache is unavailable and policy is fail_closed."""
 
 
 def serialize_cache_payload(
@@ -61,17 +73,19 @@ def build_cache_key(
 
 
 class ResponseCache:
-    """Redis-backed exact-match response cache with TTL and safety guards (Day 39)."""
+    """Redis-backed exact-match response cache with TTL and failure policy (Days 39 & 40)."""
 
     def __init__(
         self,
         redis_client: Any,
         ttl_seconds: int = 300,
         enabled: bool = True,
+        failure_policy: FailurePolicy = "fail_open",
     ) -> None:
         self.redis = redis_client
         self.ttl_seconds = int(ttl_seconds)
         self.enabled = bool(enabled)
+        self.failure_policy: FailurePolicy = failure_policy
 
     @staticmethod
     def is_cacheable(request: ChatRequest, enabled: bool = True) -> bool:
@@ -87,11 +101,23 @@ class ResponseCache:
         return float(request.temperature) <= 0.0 or bool(request.force_cache)
 
     async def get(self, key: str) -> ChatResponse | None:
-        """Fetch a cached ChatResponse from Redis by key, returning None on miss."""
-        if not self.enabled or self.redis is None:
+        """Fetch a cached ChatResponse from Redis, applying failure_policy on outage."""
+        if not self.enabled:
             return None
 
-        raw = await self.redis.get(key)
+        if self.redis is None:
+            if self.failure_policy == "fail_closed":
+                raise CacheUnavailableError("Redis cache is unavailable (fail_closed).")
+            return None
+
+        try:
+            raw = await self.redis.get(key)
+        except Exception as exc:
+            logger.warning("Redis cache read failed (%s): %s", self.failure_policy, exc)
+            if self.failure_policy == "fail_closed":
+                raise CacheUnavailableError("Redis cache read failed.") from exc
+            return None
+
         if not raw:
             return None
 
@@ -108,15 +134,20 @@ class ResponseCache:
         """
         Store a complete, successful ChatResponse in Redis with a TTL.
 
-        Skips empty/unfinished responses or non-positive TTLs.
+        Skips empty/unfinished responses or non-positive TTLs; applies failure_policy on outage.
         """
-        if not self.enabled or self.redis is None:
+        if not self.enabled:
             return False
         if not response.text or not response.text.strip():
             return False
 
         ttl = self.ttl_seconds if ttl_seconds is None else int(ttl_seconds)
         if ttl <= 0:
+            return False
+
+        if self.redis is None:
+            if self.failure_policy == "fail_closed":
+                raise CacheUnavailableError("Redis cache is unavailable (fail_closed).")
             return False
 
         payload = json.dumps(
@@ -131,5 +162,11 @@ class ResponseCache:
             separators=(",", ":"),
             ensure_ascii=False,
         )
-        await self.redis.set(key, payload, ex=ttl)
+        try:
+            await self.redis.set(key, payload, ex=ttl)
+        except Exception as exc:
+            logger.warning("Redis cache write failed (%s): %s", self.failure_policy, exc)
+            if self.failure_policy == "fail_closed":
+                raise CacheUnavailableError("Redis cache write failed.") from exc
+            return False
         return True
