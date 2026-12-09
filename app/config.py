@@ -94,6 +94,14 @@ class CacheConfig(BaseModel):
     failure_policy: FailurePolicy = "fail_open"
 
 
+class PriceConfig(BaseModel):
+    input_per_1m: float = Field(ge=0)
+    output_per_1m: float = Field(ge=0)
+    provider: str | None = None
+    effective_date: str | None = None
+    is_estimated_equivalent: bool = False
+
+
 class AppConfig(BaseModel):
     routing: RoutingConfig = Field(default_factory=RoutingConfig)
     reliability: ReliabilityConfig = Field(default_factory=ReliabilityConfig)
@@ -101,6 +109,19 @@ class AppConfig(BaseModel):
     rate_limit: RateLimitConfig = Field(default_factory=RateLimitConfig)
     cache: CacheConfig = Field(default_factory=CacheConfig)
     providers: dict[str, ProviderConfig] = Field(default_factory=dict)
+    prices: dict[str, PriceConfig] = Field(default_factory=dict)
+
+    def get_model_price(self, model: str) -> PriceConfig | None:
+        """Return configured PriceConfig for a model (case-insensitive), or None."""
+        if not model:
+            return None
+        if model in self.prices:
+            return self.prices[model]
+        target = model.strip().lower()
+        for key, price_cfg in self.prices.items():
+            if key.strip().lower() == target:
+                return price_cfg
+        return None
 
     def get_provider_timeout(self, provider_name: str, default: float = 30.0) -> float:
         """Return configured timeout_seconds for a given provider, or default if not set."""

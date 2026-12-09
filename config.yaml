@@ -43,3 +43,35 @@ providers:
     timeout_seconds: 5.0
     models:
       - mock-1
+
+prices:
+  openai/gpt-oss-20b:
+    provider: groq
+    input_per_1m: 0.10
+    output_per_1m: 0.50
+    effective_date: "2026-01-01"
+    is_estimated_equivalent: false
+  openai/gpt-oss-120b:
+    provider: groq
+    input_per_1m: 0.15
+    output_per_1m: 0.60
+    effective_date: "2026-01-01"
+    is_estimated_equivalent: false
+  gemini-3.5-flash-lite:
+    provider: gemini
+    input_per_1m: 0.10
+    output_per_1m: 0.40
+    effective_date: "2026-01-01"
+    is_estimated_equivalent: false
+  qwen2.5:3b:
+    provider: ollama
+    input_per_1m: 0.05
+    output_per_1m: 0.15
+    effective_date: "2026-01-01"
+    is_estimated_equivalent: true
+  mock-1:
+    provider: mock
+    input_per_1m: 0.50
+    output_per_1m: 1.50
+    effective_date: "2026-01-01"
+    is_estimated_equivalent: true
