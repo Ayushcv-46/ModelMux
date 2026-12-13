@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 from typing import Generator
-from sqlalchemy import JSON, Boolean, DateTime, Integer, String, create_engine, inspect, text
+from sqlalchemy import JSON, Boolean, DateTime, Float, Integer, String, create_engine, inspect, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker, Session
 
 DATABASE_URL = "sqlite:///./modelmux.db"
@@ -35,6 +35,8 @@ class RequestLog(Base):
     attempts: Mapped[list[dict] | None] = mapped_column(JSON, nullable=True, default=list)
     tenant_id: Mapped[str | None] = mapped_column(String(50), nullable=True, index=True)
     cache_hit: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    cost_usd: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    usage_source: Mapped[str] = mapped_column(String(30), nullable=False, default="estimated")
 
 
 class ApiKey(Base):
@@ -79,6 +81,10 @@ def init_db(target_engine=None) -> None:
                 conn.execute(text("ALTER TABLE requests ADD COLUMN tenant_id VARCHAR(50)"))
             if "cache_hit" not in columns:
                 conn.execute(text("ALTER TABLE requests ADD COLUMN cache_hit BOOLEAN NOT NULL DEFAULT 0"))
+            if "cost_usd" not in columns:
+                conn.execute(text("ALTER TABLE requests ADD COLUMN cost_usd FLOAT NOT NULL DEFAULT 0.0"))
+            if "usage_source" not in columns:
+                conn.execute(text("ALTER TABLE requests ADD COLUMN usage_source VARCHAR(30) NOT NULL DEFAULT 'estimated'"))
             conn.commit()
 
 

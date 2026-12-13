@@ -50,6 +50,8 @@ class RequestLogResponse(BaseModel):
     routing_decision: str | None = None
     attempts: list[dict[str, Any]] | None = None
     cache_hit: bool = False
+    cost_usd: float = 0.0
+    usage_source: str = "estimated"
 
     model_config = {"from_attributes": True}
 

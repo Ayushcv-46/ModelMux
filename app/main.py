@@ -46,6 +46,7 @@ from app.schemas import (
     RevokeApiKeyRequest,
     RevokeApiKeyResponse,
 )
+from app.stats import estimate_cost
 
 
 @asynccontextmanager
@@ -393,6 +394,8 @@ async def chat(
                 routing_decision="cache",
                 attempts=[],
                 cache_hit=True,
+                cost_usd=0.0,
+                usage_source="cache",
             )
             db.add(log_entry)
             db.commit()
@@ -433,6 +436,18 @@ async def chat(
                     detail="Response cache unavailable.",
                 ) from exc
 
+        cost_usd = estimate_cost(
+            model=response.model,
+            tokens_in=response.tokens_in,
+            tokens_out=response.tokens_out,
+            prices=cfg.prices,
+        )
+        usage_source = (
+            "measured"
+            if response.provider != "mock" and (response.tokens_in > 0 or response.tokens_out > 0)
+            else "estimated"
+        )
+
         # Log successful completion
         log_entry = RequestLog(
             request_id=request_id,
@@ -446,6 +461,8 @@ async def chat(
             routing_decision=routing_decision,
             attempts=attempts_log,
             cache_hit=False,
+            cost_usd=cost_usd,
+            usage_source=usage_source,
         )
         db.add(log_entry)
         db.commit()
@@ -471,6 +488,8 @@ async def chat(
             routing_decision=routing_decision,
             attempts=attempts_log,
             cache_hit=False,
+            cost_usd=0.0,
+            usage_source="estimated",
         )
         db.add(log_entry)
         db.commit()
