@@ -33,6 +33,8 @@ class RequestTotals(BaseModel):
     total_requests: int
     error_count: int
     error_rate: float
+    cache_hits: int = 0
+    cache_hit_rate: float = 0.0
     total_cost_usd: float
 
 
@@ -94,16 +96,21 @@ def _error_count_expr():
     return func.coalesce(func.sum(case((RequestLog.status != "success", 1), else_=0)), 0)
 
 
+def _cache_hits_expr():
+    return func.coalesce(func.sum(case((RequestLog.cache_hit.is_(True), 1), else_=0)), 0)
+
+
 def get_request_totals(
     db: Session,
     start_time: datetime | None = None,
     end_time: datetime | None = None,
     tenant_id: str | None = None,
 ) -> RequestTotals:
-    """Return total requests, error count/rate, and total estimated cost in USD."""
+    """Return total requests, error count/rate, cache hits/rate, and total estimated cost in USD."""
     query = db.query(
         func.count(RequestLog.id).label("total_requests"),
         _error_count_expr().label("error_count"),
+        _cache_hits_expr().label("cache_hits"),
         func.coalesce(func.sum(RequestLog.cost_usd), 0.0).label("total_cost_usd"),
     )
     query = _apply_filters(query, start_time=start_time, end_time=end_time, tenant_id=tenant_id)
@@ -111,13 +118,17 @@ def get_request_totals(
 
     total_requests = int(row.total_requests or 0)
     error_count = int(row.error_count or 0)
+    cache_hits = int(row.cache_hits or 0)
     error_rate = (error_count / total_requests) if total_requests > 0 else 0.0
+    cache_hit_rate = (cache_hits / total_requests) if total_requests > 0 else 0.0
     total_cost_usd = round(float(row.total_cost_usd or 0.0), 10)
 
     return RequestTotals(
         total_requests=total_requests,
         error_count=error_count,
         error_rate=error_rate,
+        cache_hits=cache_hits,
+        cache_hit_rate=cache_hit_rate,
         total_cost_usd=total_cost_usd,
     )
 

@@ -1,7 +1,7 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class Message(BaseModel):
@@ -85,4 +85,40 @@ class RevokeApiKeyResponse(BaseModel):
     status: str
     message: str
     key_id: int | None = None
+
+
+# ============================================================================
+# Stats Summary Schemas (Day 45)
+# ============================================================================
+
+class StatsTimeRangeParams(BaseModel):
+    """Pydantic-validated `from` and `to` query parameters for stats endpoints."""
+
+    start_time: datetime | None = Field(default=None, alias="from")
+    end_time: datetime | None = Field(default=None, alias="to")
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    @model_validator(mode="after")
+    def validate_time_window(self) -> "StatsTimeRangeParams":
+        start = self.start_time.astimezone(timezone.utc) if self.start_time and self.start_time.tzinfo else self.start_time
+        end = self.end_time.astimezone(timezone.utc) if self.end_time and self.end_time.tzinfo else self.end_time
+        if start is not None and end is not None and start > end:
+            raise ValueError("'from' must be less than or equal to 'to'.")
+        self.start_time = start
+        self.end_time = end
+        return self
+
+
+class StatsSummaryResponse(BaseModel):
+    """Top-level dashboard metrics returned by GET /v1/stats/summary."""
+
+    total_requests: int
+    error_count: int
+    error_rate: float
+    cache_hits: int
+    cache_hit_rate: float
+    total_cost_usd: float
+    window_start: datetime | None = None
+    window_end: datetime | None = None
 

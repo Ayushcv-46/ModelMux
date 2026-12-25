@@ -1,3 +1,5 @@
+from datetime import datetime
+import json
 from typing import Annotated
 import logging
 import math
@@ -7,6 +9,7 @@ from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, status
 from fastapi.responses import JSONResponse
 import httpx
+from pydantic import ValidationError
 import redis.asyncio as aioredis
 from sqlalchemy.orm import Session
 
@@ -45,8 +48,10 @@ from app.schemas import (
     RequestLogResponse,
     RevokeApiKeyRequest,
     RevokeApiKeyResponse,
+    StatsSummaryResponse,
+    StatsTimeRangeParams,
 )
-from app.stats import estimate_cost
+from app.stats import estimate_cost, get_request_totals
 
 
 @asynccontextmanager
@@ -528,3 +533,62 @@ def get_requests(
         query = query.filter(RequestLog.status.ilike(status.strip()))
 
     return query.order_by(RequestLog.id.desc()).offset(offset).limit(limit).all()
+
+
+def get_stats_time_range(
+    from_: Annotated[
+        datetime | None,
+        Query(alias="from", description="Start of UTC time window (ISO 8601)"),
+    ] = None,
+    to: Annotated[
+        datetime | None,
+        Query(alias="to", description="End of UTC time window (ISO 8601)"),
+    ] = None,
+) -> StatsTimeRangeParams:
+    """Validate `from` and `to` query parameters using Pydantic."""
+    try:
+        return StatsTimeRangeParams(start_time=from_, end_time=to)
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=json.loads(exc.json()),
+        ) from exc
+
+
+@app.get("/v1/stats/summary", response_model=StatsSummaryResponse)
+def get_stats_summary(
+    time_range: StatsTimeRangeParams = Depends(get_stats_time_range),
+    tenant_id: Annotated[
+        str | None,
+        Query(description="Filter by tenant ID (unauthenticated/admin)"),
+    ] = None,
+    db: Session = Depends(get_db),
+    api_key: ApiKey | None = Depends(get_optional_api_key),
+) -> StatsSummaryResponse:
+    """
+    Read-only dashboard summary endpoint (Day 45).
+    Returns total requests, error count/rate, cache hits/rate, and total cost.
+    Non-admin API keys are strictly scoped to their own tenant_id.
+    """
+    effective_tenant: str | None = None
+    if isinstance(api_key, ApiKey):
+        effective_tenant = api_key.tenant_id or api_key.name
+    elif tenant_id is not None and isinstance(tenant_id, str) and tenant_id.strip():
+        effective_tenant = tenant_id.strip()
+
+    totals = get_request_totals(
+        db=db,
+        start_time=time_range.start_time,
+        end_time=time_range.end_time,
+        tenant_id=effective_tenant,
+    )
+    return StatsSummaryResponse(
+        total_requests=totals.total_requests,
+        error_count=totals.error_count,
+        error_rate=totals.error_rate,
+        cache_hits=totals.cache_hits,
+        cache_hit_rate=totals.cache_hit_rate,
+        total_cost_usd=totals.total_cost_usd,
+        window_start=time_range.start_time,
+        window_end=time_range.end_time,
+    )
