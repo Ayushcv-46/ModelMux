@@ -16,9 +16,11 @@ from sqlalchemy.orm import Session
 logger = logging.getLogger(__name__)
 
 from app.auth import (
+    StatsAuthContext,
     create_api_key,
     get_current_api_key,
     get_optional_api_key,
+    get_stats_auth_context,
     hash_api_key,
     verify_admin_secret,
 )
@@ -45,13 +47,23 @@ from app.schemas import (
     ChatResponse,
     CreateApiKeyRequest,
     CreateApiKeyResponse,
+    KeyStatsResponse,
+    ProviderStatsResponse,
     RequestLogResponse,
     RevokeApiKeyRequest,
     RevokeApiKeyResponse,
     StatsSummaryResponse,
     StatsTimeRangeParams,
+    TimeSeriesPointResponse,
 )
-from app.stats import estimate_cost, get_request_totals
+from app.stats import (
+    TimeBucket,
+    estimate_cost,
+    get_key_stats,
+    get_provider_stats,
+    get_request_timeseries,
+    get_request_totals,
+)
 
 
 @asynccontextmanager
@@ -347,6 +359,10 @@ async def chat(
                 ) from exc
         else:
             if not allowed:
+                db.query(ApiKey).filter(ApiKey.id == api_key.id).update(
+                    {ApiKey.throttled_count: ApiKey.throttled_count + 1}
+                )
+                db.commit()
                 retry_seconds = str(max(1, math.ceil(retry_after)))
                 raise HTTPException(
                     status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -366,6 +382,7 @@ async def chat(
         else f"req_{uuid.uuid4().hex[:12]}"
     )
     tenant_id = (api_key.tenant_id or api_key.name) if isinstance(api_key, ApiKey) else "default"
+    api_key_id = api_key.id if isinstance(api_key, ApiKey) else None
 
     # Step 1: Check Redis cache before routing (only when safe: temp <= 0 or force_cache)
     cacheable = cache is not None and ResponseCache.is_cacheable(request, enabled=cache.enabled)
@@ -390,6 +407,7 @@ async def chat(
             log_entry = RequestLog(
                 request_id=request_id,
                 tenant_id=tenant_id,
+                api_key_id=api_key_id,
                 provider=cached_response.provider,
                 model=cached_response.model,
                 status="success",
@@ -457,6 +475,7 @@ async def chat(
         log_entry = RequestLog(
             request_id=request_id,
             tenant_id=tenant_id,
+            api_key_id=api_key_id,
             provider=response.provider,
             model=response.model,
             status="success",
@@ -484,6 +503,7 @@ async def chat(
         log_entry = RequestLog(
             request_id=request_id,
             tenant_id=tenant_id,
+            api_key_id=api_key_id,
             provider=exc.provider or getattr(provider, "name", "unknown"),
             model=model_name,
             status=type(exc).__name__,
@@ -592,3 +612,93 @@ def get_stats_summary(
         window_start=time_range.start_time,
         window_end=time_range.end_time,
     )
+
+
+def _resolve_stats_tenant(auth_ctx: StatsAuthContext, requested_tenant_id: str | None) -> str | None:
+    """Enforce admin-only global access and reject cross-tenant queries from non-admin keys."""
+    cleaned = requested_tenant_id.strip() if isinstance(requested_tenant_id, str) and requested_tenant_id.strip() else None
+    if auth_ctx.is_admin:
+        return cleaned
+    if cleaned is not None and cleaned != auth_ctx.tenant_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Non-admin keys cannot access other tenants' statistics.",
+        )
+    return auth_ctx.tenant_id
+
+
+@app.get("/v1/stats/providers", response_model=list[ProviderStatsResponse])
+def get_stats_providers(
+    time_range: StatsTimeRangeParams = Depends(get_stats_time_range),
+    tenant_id: Annotated[
+        str | None,
+        Query(description="Filter by tenant ID (admin only for other tenants)"),
+    ] = None,
+    db: Session = Depends(get_db),
+    auth_ctx: StatsAuthContext = Depends(get_stats_auth_context),
+) -> list[ProviderStatsResponse]:
+    """
+    Per-provider statistics endpoint (Day 46): requests, error rate, p50/p95/p99 latency, and cost.
+    Requires API key (scoped to tenant) or X-Admin-Secret (global/filterable).
+    """
+    effective_tenant = _resolve_stats_tenant(auth_ctx, tenant_id)
+    rows = get_provider_stats(
+        db=db,
+        start_time=time_range.start_time,
+        end_time=time_range.end_time,
+        tenant_id=effective_tenant,
+    )
+    return [ProviderStatsResponse(**item.model_dump()) for item in rows]
+
+
+@app.get("/v1/stats/keys", response_model=list[KeyStatsResponse])
+def get_stats_keys(
+    time_range: StatsTimeRangeParams = Depends(get_stats_time_range),
+    tenant_id: Annotated[
+        str | None,
+        Query(description="Filter by tenant ID (admin only for other tenants)"),
+    ] = None,
+    db: Session = Depends(get_db),
+    auth_ctx: StatsAuthContext = Depends(get_stats_auth_context),
+) -> list[KeyStatsResponse]:
+    """
+    Per-API-key statistics endpoint (Day 46): requests, throttled count, and cost.
+    Scoped to the requesting owner/tenant; global view requires X-Admin-Secret.
+    """
+    effective_tenant = _resolve_stats_tenant(auth_ctx, tenant_id)
+    rows = get_key_stats(
+        db=db,
+        start_time=time_range.start_time,
+        end_time=time_range.end_time,
+        tenant_id=effective_tenant,
+    )
+    return [KeyStatsResponse(**item.model_dump()) for item in rows]
+
+
+@app.get("/v1/stats/timeseries", response_model=list[TimeSeriesPointResponse])
+def get_stats_timeseries(
+    bucket: Annotated[
+        TimeBucket,
+        Query(description="Time bucket granularity: 'minute' or 'hour'"),
+    ] = "hour",
+    time_range: StatsTimeRangeParams = Depends(get_stats_time_range),
+    tenant_id: Annotated[
+        str | None,
+        Query(description="Filter by tenant ID (admin only for other tenants)"),
+    ] = None,
+    db: Session = Depends(get_db),
+    auth_ctx: StatsAuthContext = Depends(get_stats_auth_context),
+) -> list[TimeSeriesPointResponse]:
+    """
+    Time-bucketed request volume, errors, cache hits, and cost (Day 46).
+    Buckets requests by 'minute' or 'hour' with tenant isolation and admin global access.
+    """
+    effective_tenant = _resolve_stats_tenant(auth_ctx, tenant_id)
+    rows = get_request_timeseries(
+        db=db,
+        bucket=bucket,
+        start_time=time_range.start_time,
+        end_time=time_range.end_time,
+        tenant_id=effective_tenant,
+    )
+    return [TimeSeriesPointResponse(**item.model_dump()) for item in rows]

@@ -211,3 +211,73 @@ async def verify_admin_secret(
         )
 
     return provided_secret
+
+
+class StatsAuthContext:
+    """Resolved authorization context for stats endpoints (admin vs tenant-scoped key)."""
+
+    def __init__(
+        self,
+        is_admin: bool,
+        api_key: ApiKey | None = None,
+        tenant_id: str | None = None,
+    ) -> None:
+        self.is_admin = is_admin
+        self.api_key = api_key
+        self.tenant_id = tenant_id
+
+
+async def get_stats_auth_context(
+    request: Request,
+    authorization: str | None = Header(default=None),
+    x_api_key: str | None = Header(default=None, alias="X-API-Key"),
+    x_admin_secret: str | None = Header(default=None, alias="X-Admin-Secret"),
+    db: Session = Depends(get_db),
+) -> StatsAuthContext:
+    """
+    Authenticate stats endpoint callers as either Admin or Tenant Key Owner.
+
+    - Valid X-Admin-Secret (or Bearer <ADMIN_SECRET>) -> admin access (global aggregates).
+    - Valid active API key -> tenant/owner-scoped access only.
+    - Missing/invalid credentials -> 401; revoked key -> 403.
+    """
+    admin_secret = getattr(settings, "admin_secret", "") or "modelmux-admin-secret-dev"
+
+    if x_admin_secret and x_admin_secret.strip():
+        if not hmac.compare_digest(x_admin_secret.strip(), admin_secret):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid admin secret.",
+            )
+        return StatsAuthContext(is_admin=True)
+
+    token = extract_api_key(authorization=authorization, x_api_key=x_api_key)
+    if not token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required. Provide an API key or X-Admin-Secret.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    if not x_api_key and hmac.compare_digest(token, admin_secret):
+        return StatsAuthContext(is_admin=True)
+
+    incoming_hash = hash_api_key(token)
+    record = db.query(ApiKey).filter(ApiKey.key_hash == incoming_hash).first()
+    if record is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid API key.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    if not record.active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="API key has been revoked.",
+        )
+
+    return StatsAuthContext(
+        is_admin=False,
+        api_key=record,
+        tenant_id=record.tenant_id or record.name,
+    )

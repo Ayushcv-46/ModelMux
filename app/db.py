@@ -34,6 +34,7 @@ class RequestLog(Base):
     routing_decision: Mapped[str | None] = mapped_column(String(50), nullable=True)
     attempts: Mapped[list[dict] | None] = mapped_column(JSON, nullable=True, default=list)
     tenant_id: Mapped[str | None] = mapped_column(String(50), nullable=True, index=True)
+    api_key_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     cache_hit: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     cost_usd: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     usage_source: Mapped[str] = mapped_column(String(30), nullable=False, default="estimated")
@@ -52,6 +53,7 @@ class ApiKey(Base):
     name: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
     key_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True, index=True)
     rate_limit: Mapped[int] = mapped_column(Integer, nullable=False, default=60)
+    throttled_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, index=True)
     tenant_id: Mapped[str | None] = mapped_column(String(50), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(
@@ -85,6 +87,13 @@ def init_db(target_engine=None) -> None:
                 conn.execute(text("ALTER TABLE requests ADD COLUMN cost_usd FLOAT NOT NULL DEFAULT 0.0"))
             if "usage_source" not in columns:
                 conn.execute(text("ALTER TABLE requests ADD COLUMN usage_source VARCHAR(30) NOT NULL DEFAULT 'estimated'"))
+            if "api_key_id" not in columns:
+                conn.execute(text("ALTER TABLE requests ADD COLUMN api_key_id INTEGER"))
+            conn.commit()
+        if "api_keys" in inspector.get_table_names():
+            key_columns = [c["name"] for c in inspector.get_columns("api_keys")]
+            if "throttled_count" not in key_columns:
+                conn.execute(text("ALTER TABLE api_keys ADD COLUMN throttled_count INTEGER NOT NULL DEFAULT 0"))
             conn.commit()
 
 

@@ -19,12 +19,13 @@ from collections import defaultdict
 from collections.abc import Sequence
 from datetime import datetime, timezone
 import statistics
+from typing import Literal
 
 from pydantic import BaseModel
-from sqlalchemy import case, func
+from sqlalchemy import case, func, or_
 from sqlalchemy.orm import Query, Session
 
-from app.db import RequestLog
+from app.db import ApiKey, RequestLog
 
 
 class RequestTotals(BaseModel):
@@ -241,3 +242,195 @@ def get_provider_latency_percentiles(
             )
         )
     return results
+
+
+class ProviderStats(BaseModel):
+    """Combined per-provider counts, error rate, latency percentiles, and cost (Day 46)."""
+
+    provider: str
+    requests: int
+    error_count: int
+    error_rate: float
+    p50_ms: float
+    p95_ms: float
+    p99_ms: float
+    cost_usd: float
+
+
+class KeyStats(BaseModel):
+    """Per-API-key request volume, throttled count, and estimated cost (Day 46)."""
+
+    key_id: int
+    name: str
+    tenant_id: str | None = None
+    active: bool
+    rate_limit: int
+    requests: int
+    throttled_count: int
+    cost_usd: float
+
+
+class TimeSeriesPoint(BaseModel):
+    """Time-bucketed request volume, errors, cache hits, and cost (Day 46)."""
+
+    bucket_start: datetime
+    requests: int
+    error_count: int
+    cache_hits: int
+    cost_usd: float
+
+
+TimeBucket = Literal["minute", "hour"]
+
+
+def get_provider_stats(
+    db: Session,
+    start_time: datetime | None = None,
+    end_time: datetime | None = None,
+    tenant_id: str | None = None,
+) -> list[ProviderStats]:
+    """Return per-provider requests, error rate, p50/p95/p99 latency, and cost."""
+    totals = get_totals_by_provider(
+        db=db,
+        start_time=start_time,
+        end_time=end_time,
+        tenant_id=tenant_id,
+    )
+    if not totals:
+        return []
+
+    percentiles_map = {
+        p.provider: p
+        for p in get_provider_latency_percentiles(
+            db=db,
+            start_time=start_time,
+            end_time=end_time,
+            tenant_id=tenant_id,
+        )
+    }
+
+    results: list[ProviderStats] = []
+    for item in totals:
+        pct = percentiles_map.get(item.provider)
+        results.append(
+            ProviderStats(
+                provider=item.provider,
+                requests=item.total_requests,
+                error_count=item.error_count,
+                error_rate=item.error_rate,
+                p50_ms=pct.p50_ms if pct else 0.0,
+                p95_ms=pct.p95_ms if pct else 0.0,
+                p99_ms=pct.p99_ms if pct else 0.0,
+                cost_usd=item.total_cost_usd,
+            )
+        )
+    return results
+
+
+def get_key_stats(
+    db: Session,
+    start_time: datetime | None = None,
+    end_time: datetime | None = None,
+    tenant_id: str | None = None,
+) -> list[KeyStats]:
+    """Return per-API-key request count, throttled count, and cost."""
+    scoped_tenant = tenant_id.strip() if tenant_id and tenant_id.strip() else None
+
+    key_query = db.query(ApiKey).order_by(ApiKey.id.asc())
+    if scoped_tenant is not None:
+        key_query = key_query.filter(
+            or_(
+                ApiKey.tenant_id == scoped_tenant,
+                (ApiKey.tenant_id.is_(None)) & (ApiKey.name == scoped_tenant),
+            )
+        )
+    keys = key_query.all()
+
+    log_query = db.query(
+        RequestLog.api_key_id.label("api_key_id"),
+        func.count(RequestLog.id).label("requests"),
+        func.coalesce(func.sum(RequestLog.cost_usd), 0.0).label("cost_usd"),
+    ).filter(RequestLog.api_key_id.isnot(None))
+    log_query = _apply_filters(
+        log_query,
+        start_time=start_time,
+        end_time=end_time,
+        tenant_id=scoped_tenant,
+    )
+    usage_by_key = {
+        int(row.api_key_id): (int(row.requests or 0), round(float(row.cost_usd or 0.0), 10))
+        for row in log_query.group_by(RequestLog.api_key_id).all()
+    }
+
+    return [
+        KeyStats(
+            key_id=key.id,
+            name=key.name,
+            tenant_id=key.tenant_id,
+            active=key.active,
+            rate_limit=key.rate_limit,
+            requests=usage_by_key.get(key.id, (0, 0.0))[0],
+            throttled_count=int(key.throttled_count or 0),
+            cost_usd=usage_by_key.get(key.id, (0, 0.0))[1],
+        )
+        for key in keys
+    ]
+
+
+def _truncate_bucket(dt: datetime, bucket: TimeBucket) -> datetime:
+    utc_dt = _normalize_utc(dt)
+    if utc_dt is not None and utc_dt.tzinfo is None:
+        utc_dt = utc_dt.replace(tzinfo=timezone.utc)
+    if utc_dt is None:
+        raise ValueError("created_at cannot be None")
+    if bucket == "minute":
+        return utc_dt.replace(second=0, microsecond=0)
+    return utc_dt.replace(minute=0, second=0, microsecond=0)
+
+
+def get_request_timeseries(
+    db: Session,
+    bucket: TimeBucket = "hour",
+    start_time: datetime | None = None,
+    end_time: datetime | None = None,
+    tenant_id: str | None = None,
+) -> list[TimeSeriesPoint]:
+    """Bucket matching RequestLog rows by minute or hour in chronological order."""
+    if bucket not in ("minute", "hour"):
+        raise ValueError("bucket must be 'minute' or 'hour'.")
+
+    query = db.query(
+        RequestLog.created_at,
+        RequestLog.status,
+        RequestLog.cost_usd,
+        RequestLog.cache_hit,
+    )
+    query = _apply_filters(query, start_time=start_time, end_time=end_time, tenant_id=tenant_id)
+    rows = query.order_by(RequestLog.created_at.asc()).all()
+    if not rows:
+        return []
+
+    buckets: dict[datetime, dict[str, float | int]] = {}
+    for created_at, status, cost_usd, cache_hit in rows:
+        bucket_dt = _truncate_bucket(created_at, bucket)
+        entry = buckets.get(bucket_dt)
+        if entry is None:
+            entry = {"requests": 0, "error_count": 0, "cache_hits": 0, "cost_usd": 0.0}
+            buckets[bucket_dt] = entry
+        entry["requests"] = int(entry["requests"]) + 1
+        if status != "success":
+            entry["error_count"] = int(entry["error_count"]) + 1
+        if cache_hit:
+            entry["cache_hits"] = int(entry["cache_hits"]) + 1
+        entry["cost_usd"] = float(entry["cost_usd"]) + float(cost_usd or 0.0)
+
+    return [
+        TimeSeriesPoint(
+            bucket_start=bucket_dt,
+            requests=int(vals["requests"]),
+            error_count=int(vals["error_count"]),
+            cache_hits=int(vals["cache_hits"]),
+            cost_usd=round(float(vals["cost_usd"]), 10),
+        )
+        for bucket_dt, vals in sorted(buckets.items(), key=lambda pair: pair[0])
+    ]

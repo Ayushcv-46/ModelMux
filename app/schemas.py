@@ -122,3 +122,43 @@ class StatsSummaryResponse(BaseModel):
     window_start: datetime | None = None
     window_end: datetime | None = None
 
+
+# ============================================================================
+# Provider, Key & Timeseries Stats Schemas (Day 46)
+# ============================================================================
+
+class ProviderStatsResponse(BaseModel):
+    """Per-provider breakdown returned by GET /v1/stats/providers."""
+
+    provider: str
+    requests: int
+    error_count: int
+    error_rate: float
+    p50_ms: float
+    p95_ms: float
+    p99_ms: float
+    cost_usd: float
+
+
+class KeyStatsResponse(BaseModel):
+    """Per-API-key usage breakdown returned by GET /v1/stats/keys."""
+
+    key_id: int
+    name: str
+    tenant_id: str | None = None
+    active: bool
+    rate_limit: int
+    requests: int
+    throttled_count: int
+    cost_usd: float
+
+
+class TimeSeriesPointResponse(BaseModel):
+    """Single time-bucketed point returned by GET /v1/stats/timeseries."""
+
+    bucket_start: datetime
+    requests: int
+    error_count: int
+    cache_hits: int
+    cost_usd: float
+

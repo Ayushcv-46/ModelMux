@@ -41,6 +41,7 @@ def legacy_tests_auth_override(request):
         or "test_redis_failure_policy" in file_name
         or "test_store_cost" in file_name
         or "test_stats_summary" in file_name
+        or "test_stats_endpoints" in file_name
         or "auth" in node_name
     ):
         yield
