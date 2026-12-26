@@ -37,6 +37,7 @@ from app.providers.mock import MockProvider
 from app.providers.ollama import OllamaProvider
 from app.ratelimit import InMemoryRateLimiter, RateLimiter
 from app.reliability import execute_fallback_chain, execute_with_timeout, retry
+from app.reliability.circuit_breaker import get_breaker_snapshots
 from app.reliability.sanitizer import sanitize_error_message
 from app.routing.router import Router
 from app.routing.strategy import (
@@ -46,10 +47,13 @@ from app.routing.strategy import (
     RoutingStrategy,
 )
 from app.schemas import (
+    BreakerStateResponse,
+    BreakersStatsResponse,
     ChatRequest,
     ChatResponse,
     CreateApiKeyRequest,
     CreateApiKeyResponse,
+    FallbackEventResponse,
     KeyStatsResponse,
     ProviderStatsResponse,
     RequestLogResponse,
@@ -64,6 +68,7 @@ from app.stats import (
     estimate_cost,
     get_key_stats,
     get_provider_stats,
+    get_recent_fallback_events,
     get_request_timeseries,
     get_request_totals,
 )
@@ -718,3 +723,42 @@ def get_stats_timeseries(
         tenant_id=effective_tenant,
     )
     return [TimeSeriesPointResponse(**item.model_dump()) for item in rows]
+
+
+@app.get("/v1/stats/breakers", response_model=BreakersStatsResponse)
+def get_stats_breakers(
+    tenant_id: Annotated[
+        str | None,
+        Query(description="Filter fallback events by tenant ID (admin only for other tenants)"),
+    ] = None,
+    limit: Annotated[int, Query(ge=1, le=20, description="Max recent fallback events (1-20)")] = 20,
+    db: Session = Depends(get_db),
+    auth_ctx: StatsAuthContext = Depends(get_stats_auth_context),
+) -> BreakersStatsResponse:
+    """
+    Read-only circuit breaker state and recent fallback events endpoint (Day 49).
+
+    - Reads provider breaker states without mutating internal state or consuming recovery probes.
+    - Returns up to the 20 most recent cross-provider fallback events (retries excluded),
+      scoped strictly to the authenticated tenant (global for admins).
+    - Note: Circuit breaker state is stored per worker process in memory.
+    """
+    effective_tenant = _resolve_stats_tenant(auth_ctx, tenant_id)
+    cfg = load_yaml_config()
+    configured_providers = list(cfg.providers.keys()) or ["groq", "gemini", "ollama", "mock"]
+
+    snapshots = get_breaker_snapshots(
+        provider_names=configured_providers,
+        default_failure_threshold=cfg.reliability.circuit_breaker_failure_threshold,
+        default_recovery_timeout=cfg.reliability.circuit_breaker_recovery_timeout,
+    )
+    fallback_events = get_recent_fallback_events(
+        db=db,
+        limit=limit,
+        tenant_id=effective_tenant,
+    )
+
+    return BreakersStatsResponse(
+        breakers=[BreakerStateResponse(**snap) for snap in snapshots],
+        fallback_events=[FallbackEventResponse(**ev.model_dump()) for ev in fallback_events],
+    )

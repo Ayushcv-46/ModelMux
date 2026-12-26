@@ -11,6 +11,7 @@ States:
 - HALF_OPEN: Recovery trial state. Allows exactly ONE trial probe through to test health.
 """
 
+from collections.abc import Sequence
 from enum import Enum
 import logging
 import time
@@ -145,6 +146,17 @@ class CircuitBreaker:
                     f"Circuit breaker for provider '{self.name}' cool-down ({self.recovery_timeout}s) "
                     f"elapsed: OPEN -> HALF_OPEN (ready for trial probe)."
                 )
+        return self._state
+
+    def peek_state(self, now: float | None = None) -> CircuitState:
+        """
+        Return effective breaker state without mutating `_state` or probe flags.
+        Safe for read-only observability endpoints such as GET /v1/stats/breakers.
+        """
+        if self._state == CircuitState.OPEN and self.opened_at is not None:
+            current_time = now if now is not None else self.clock_fn()
+            if (current_time - self.opened_at) >= self.recovery_timeout:
+                return CircuitState.HALF_OPEN
         return self._state
 
     @property
@@ -301,6 +313,54 @@ def get_circuit_breaker(
             clock_fn=clock_fn,
         )
     return _CIRCUIT_BREAKERS[key]
+
+
+def get_breaker_snapshots(
+    provider_names: Sequence[str] | None = None,
+    default_failure_threshold: int = 3,
+    default_recovery_timeout: float = 30.0,
+) -> list[dict]:
+    """
+    Return read-only snapshots of circuit breaker states for all registered and
+    configured providers without altering breaker behavior, registering new
+    breakers, or consuming recovery probes.
+    """
+    names: set[str] = set(_CIRCUIT_BREAKERS.keys())
+    if provider_names:
+        names.update(name.lower().strip() for name in provider_names if name and name.strip())
+
+    snapshots: list[dict] = []
+    for name in sorted(names):
+        cb = _CIRCUIT_BREAKERS.get(name)
+        if cb is None:
+            snapshots.append({
+                "provider": name,
+                "state": CircuitState.CLOSED.value,
+                "failure_count": 0,
+                "failure_threshold": default_failure_threshold,
+                "recovery_timeout": float(default_recovery_timeout),
+                "probe_in_flight": False,
+                "cooldown_remaining_seconds": 0.0,
+            })
+            continue
+
+        now = cb.clock_fn()
+        effective_state = cb.peek_state(now=now)
+        cooldown_remaining = 0.0
+        if cb._state == CircuitState.OPEN and cb.opened_at is not None:
+            cooldown_remaining = max(0.0, round(cb.recovery_timeout - (now - cb.opened_at), 2))
+
+        snapshots.append({
+            "provider": name,
+            "state": effective_state.value,
+            "failure_count": cb.failure_count,
+            "failure_threshold": cb.failure_threshold,
+            "recovery_timeout": float(cb.recovery_timeout),
+            "probe_in_flight": bool(cb._half_open_probe_in_flight),
+            "cooldown_remaining_seconds": cooldown_remaining,
+        })
+
+    return snapshots
 
 
 def reset_circuit_breakers() -> None:

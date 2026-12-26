@@ -125,6 +125,31 @@
       </div>
     </section>
 
+    <section class="panel" aria-label="Circuit breakers and fallback events">
+      <div class="panel-header">
+        <h2>Circuit Breakers &amp; Recent Fallbacks</h2>
+        <span class="card-sub">Per-worker breaker states &middot; last 20 cross-provider fallbacks</span>
+      </div>
+      <div id="breakers-status" class="status-note">Loading circuit breaker states...</div>
+      <div id="breakers-list" class="breakers-grid"></div>
+      <div id="fallbacks-status" class="status-note">Loading recent fallback events...</div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Request ID</th>
+              <th>Timestamp (UTC)</th>
+              <th>From</th>
+              <th>To</th>
+              <th>Dest Status</th>
+              <th>Error Reason (Sanitized)</th>
+            </tr>
+          </thead>
+          <tbody id="fallbacks-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
     <section class="panel" aria-label="Recent requests">
       <div class="panel-header">
         <h2>Recent Requests (Sanitized)</h2>
@@ -195,6 +220,11 @@
 
       const keysStatusEl = document.getElementById("keys-status");
       const keysTbody = document.getElementById("keys-tbody");
+
+      const breakersStatusEl = document.getElementById("breakers-status");
+      const breakersListEl = document.getElementById("breakers-list");
+      const fallbacksStatusEl = document.getElementById("fallbacks-status");
+      const fallbacksTbody = document.getElementById("fallbacks-tbody");
 
       const searchForm = document.getElementById("request-search-form");
       const requestIdInput = document.getElementById("request-id-input");
@@ -505,6 +535,89 @@
         }
       }
 
+      function breakerBadgeInfo(state) {
+        if (state === "open") return { label: "OPEN", cls: "err" };
+        if (state === "half_open") return { label: "HALF-OPEN", cls: "cache" };
+        return { label: "CLOSED", cls: "ok" };
+      }
+
+      async function loadBreakers() {
+        breakersListEl.replaceChildren();
+        fallbacksTbody.replaceChildren();
+
+        try {
+          const data = await fetchJson("/v1/stats/breakers?limit=20");
+          const breakers = Array.isArray(data.breakers) ? data.breakers : [];
+          const fallbacks = Array.isArray(data.fallback_events) ? data.fallback_events : [];
+
+          if (!breakers.length) {
+            breakersStatusEl.textContent = "No circuit breakers registered yet.";
+            breakersStatusEl.classList.remove("hidden");
+          } else {
+            breakersStatusEl.classList.add("hidden");
+            for (const b of breakers) {
+              const card = document.createElement("div");
+              card.className = "breaker-card";
+
+              const top = document.createElement("div");
+              top.className = "breaker-top";
+              const nameEl = document.createElement("span");
+              nameEl.className = "breaker-name";
+              nameEl.textContent = b.provider || "unknown";
+
+              const info = breakerBadgeInfo(b.state);
+              const badge = document.createElement("span");
+              badge.className = "badge " + info.cls;
+              badge.textContent = info.label;
+
+              top.appendChild(nameEl);
+              top.appendChild(badge);
+              card.appendChild(top);
+
+              const meta = document.createElement("div");
+              meta.className = "breaker-meta";
+              let text = "Failures: " + String(b.failure_count ?? 0) + " / " + String(b.failure_threshold ?? 3);
+              if (b.state === "open" && Number(b.cooldown_remaining_seconds ?? 0) > 0) {
+                text += " · Cooldown " + Number(b.cooldown_remaining_seconds).toFixed(1) + "s";
+              } else if (b.state === "half_open" && b.probe_in_flight) {
+                text += " · Probe active";
+              }
+              meta.textContent = text;
+              card.appendChild(meta);
+
+              breakersListEl.appendChild(card);
+            }
+          }
+
+          if (!fallbacks.length) {
+            fallbacksStatusEl.textContent = "No fallback events recorded yet.";
+            fallbacksStatusEl.classList.remove("hidden");
+          } else {
+            fallbacksStatusEl.classList.add("hidden");
+            for (const ev of fallbacks) {
+              const tr = document.createElement("tr");
+              tr.appendChild(createCell(ev.request_id || "--", "mono"));
+              tr.appendChild(createCell(ev.timestamp ? String(ev.timestamp).replace("T", " ").slice(0, 19) : "--", "mono"));
+              tr.appendChild(createCell(ev.from_provider || "--", "mono"));
+              tr.appendChild(createCell(ev.to_provider || "--", "mono"));
+              const okDest = Number(ev.destination_status) >= 200 && Number(ev.destination_status) < 300;
+              tr.appendChild(createBadgeCell(String(ev.destination_status ?? "--"), okDest ? "ok" : "err"));
+              tr.appendChild(createCell(ev.error_reason || ev.error_category || "--", "error-cell"));
+              fallbacksTbody.appendChild(tr);
+            }
+          }
+        } catch (err) {
+          if (err.status === 401 || err.status === 403) {
+            breakersStatusEl.textContent = "Circuit breaker states and fallback events require an API key or Admin secret above (" + err.message + ").";
+            fallbacksStatusEl.classList.add("hidden");
+          } else {
+            breakersStatusEl.textContent = "Failed to load circuit breakers: " + err.message;
+            fallbacksStatusEl.classList.add("hidden");
+          }
+          breakersStatusEl.classList.remove("hidden");
+        }
+      }
+
       async function loadRequests() {
         requestsTbody.replaceChildren();
 
@@ -565,6 +678,7 @@
             loadTimeseries(),
             loadProviderLatency(),
             loadKeyStats(),
+            loadBreakers(),
             loadRequests(),
           ]);
           updateRefreshStatusLabel(new Date().toLocaleTimeString([], { hour12: false }));

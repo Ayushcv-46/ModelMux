@@ -176,3 +176,42 @@ class TimeSeriesPointResponse(BaseModel):
     cache_hits: int
     cost_usd: float
 
+
+# ============================================================================
+# Circuit Breaker & Fallback Event Schemas (Day 49)
+# ============================================================================
+
+class BreakerStateResponse(BaseModel):
+    """Read-only state snapshot for an individual provider circuit breaker."""
+
+    provider: str
+    state: Literal["closed", "open", "half_open"]
+    failure_count: int
+    failure_threshold: int
+    recovery_timeout: float
+    probe_in_flight: bool = False
+    cooldown_remaining_seconds: float = 0.0
+
+
+class FallbackEventResponse(BaseModel):
+    """Sanitized cross-provider fallback event extracted from attempt logs."""
+
+    request_id: str | None = None
+    timestamp: datetime
+    from_provider: str
+    to_provider: str
+    destination_status: int | str | None = None
+    error_category: str | None = None
+    error_reason: str | None = None
+
+
+class BreakersStatsResponse(BaseModel):
+    """Response payload for GET /v1/stats/breakers."""
+
+    breakers: list[BreakerStateResponse]
+    fallback_events: list[FallbackEventResponse]
+    scope: str = "per_worker_in_memory"
+    note: str = (
+        "Circuit breaker states are stored in memory per worker process and are not shared across multiple replicas."
+    )
+

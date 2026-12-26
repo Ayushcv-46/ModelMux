@@ -44,6 +44,7 @@ def legacy_tests_auth_override(request):
         or "test_stats_endpoints" in file_name
         or "test_dashboard" in file_name
         or "test_day50_e2e_security" in file_name
+        or "test_breakers_stats" in file_name
         or "auth" in node_name
     ):
         yield

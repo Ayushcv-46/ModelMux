@@ -26,6 +26,7 @@ from sqlalchemy import case, func, or_
 from sqlalchemy.orm import Query, Session
 
 from app.db import ApiKey, RequestLog
+from app.reliability.sanitizer import sanitize_error_message
 
 
 class RequestTotals(BaseModel):
@@ -434,3 +435,75 @@ def get_request_timeseries(
         )
         for bucket_dt, vals in sorted(buckets.items(), key=lambda pair: pair[0])
     ]
+
+
+class FallbackEvent(BaseModel):
+    """Single cross-provider fallback transition extracted from RequestLog.attempts (Day 49)."""
+
+    request_id: str | None = None
+    timestamp: datetime
+    from_provider: str
+    to_provider: str
+    destination_status: int | str | None = None
+    error_category: str | None = None
+    error_reason: str | None = None
+
+
+def get_recent_fallback_events(
+    db: Session,
+    limit: int = 20,
+    tenant_id: str | None = None,
+) -> list[FallbackEvent]:
+    """
+    Extract the most recent cross-provider fallback events from RequestLog.attempts.
+
+    Retries against the same provider (A -> A) are excluded; only actual provider
+    transitions (A -> B) are emitted. Error reasons are sanitized on read for
+    defense in depth against any legacy unsanitized rows.
+    """
+    if limit <= 0:
+        return []
+
+    query = db.query(RequestLog).filter(RequestLog.attempts.isnot(None))
+    if tenant_id is not None and tenant_id.strip():
+        query = query.filter(RequestLog.tenant_id == tenant_id.strip())
+
+    rows = query.order_by(RequestLog.created_at.desc(), RequestLog.id.desc()).yield_per(100)
+
+    events: list[FallbackEvent] = []
+    for row in rows:
+        attempts = row.attempts or []
+        if len(attempts) < 2:
+            continue
+
+        # Walk transitions in reverse so the latest fallback in a request appears first
+        for idx in range(len(attempts) - 1, 0, -1):
+            prev_att = attempts[idx - 1]
+            curr_att = attempts[idx]
+            if not isinstance(prev_att, dict) or not isinstance(curr_att, dict):
+                continue
+
+            from_prov = str(prev_att.get("provider") or "").strip()
+            to_prov = str(curr_att.get("provider") or "").strip()
+            if not from_prov or not to_prov:
+                continue
+            # Distinguish retries (same provider) from actual fallbacks (different provider)
+            if from_prov.lower() == to_prov.lower():
+                continue
+
+            raw_reason = prev_att.get("error") or prev_att.get("error_category") or "Provider failed"
+            events.append(
+                FallbackEvent(
+                    request_id=row.request_id,
+                    timestamp=row.created_at,
+                    from_provider=from_prov,
+                    to_provider=to_prov,
+                    destination_status=curr_att.get("status"),
+                    error_category=prev_att.get("error_category"),
+                    error_reason=sanitize_error_message(str(raw_reason)),
+                )
+            )
+            if len(events) >= limit:
+                return events
+
+    return events
