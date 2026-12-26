@@ -1,5 +1,6 @@
 from datetime import datetime
 import json
+from pathlib import Path
 from typing import Annotated
 import logging
 import math
@@ -7,7 +8,8 @@ import time
 import uuid
 from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, status
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 import httpx
 from pydantic import ValidationError
 import redis.asyncio as aioredis
@@ -114,6 +116,10 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="ModelMux", lifespan=lifespan)
+
+STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
+if STATIC_DIR.is_dir():
+    app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
 # ---------------------------------------------------------------------------
@@ -233,6 +239,12 @@ async def provider_error_handler(request: Request, exc: ProviderError):
             }
         },
     )
+
+
+@app.get("/dashboard", include_in_schema=False)
+async def dashboard() -> FileResponse:
+    """Serve the ModelMux observability dashboard HTML (Day 47)."""
+    return FileResponse(STATIC_DIR / "dashboard.html")
 
 
 # ---------------------------------------------------------------------------
@@ -529,13 +541,14 @@ def get_requests(
     provider: Annotated[str | None, Query(description="Filter by provider name (e.g. 'groq')")] = None,
     status: Annotated[str | None, Query(description="Filter by status (e.g. 'success', 'ProviderTimeout')")] = None,
     tenant_id: Annotated[str | None, Query(description="Filter by tenant ID (admin only)")] = None,
+    request_id: Annotated[str | None, Query(description="Filter by request ID substring")] = None,
     limit: Annotated[int, Query(ge=1, le=100, description="Max logs to return (1-100)")] = 50,
     offset: Annotated[int, Query(ge=0, description="Number of logs to skip")] = 0,
     db: Session = Depends(get_db),
     api_key: ApiKey | None = Depends(get_optional_api_key),
 ) -> list[RequestLog]:
     """
-    Retrieve request history with filtering by provider/status/tenant and pagination (limit/offset).
+    Retrieve request history with filtering by provider/status/tenant/request_id and pagination (limit/offset).
     Tenant Scoping: Non-admin tenant keys are strictly scoped to their own tenant_id.
     """
     query = db.query(RequestLog)
@@ -551,6 +564,8 @@ def get_requests(
         query = query.filter(RequestLog.provider.ilike(provider.strip()))
     if status is not None and isinstance(status, str) and status.strip():
         query = query.filter(RequestLog.status.ilike(status.strip()))
+    if request_id is not None and isinstance(request_id, str) and request_id.strip():
+        query = query.filter(RequestLog.request_id.ilike(f"%{request_id.strip()}%"))
 
     return query.order_by(RequestLog.id.desc()).offset(offset).limit(limit).all()
 

@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ModelMux Gateway Dashboard</title>
+  <link rel="stylesheet" href="/static/dashboard.css" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js" defer></script>
+</head>
+<body>
+  <main class="container">
+    <header class="header">
+      <div class="brand">
+        <h1>ModelMux Gateway</h1>
+        <p>Live request volume, error rates, cache efficiency, and estimated token spend</p>
+      </div>
+      <div class="auth-controls">
+        <select id="auth-mode" aria-label="Credential type">
+          <option value="api_key">API Key (Bearer)</option>
+          <option value="admin_secret">Admin Secret</option>
+        </select>
+        <input
+          id="auth-token"
+          type="password"
+          autocomplete="off"
+          placeholder="Optional key or admin secret"
+          aria-label="API Key or Admin Secret"
+        />
+        <button id="refresh-btn" type="button">Refresh</button>
+        <button id="clear-auth-btn" type="button" class="secondary">Clear</button>
+      </div>
+    </header>
+
+    <div id="global-error" class="banner error hidden" role="alert"></div>
+
+    <section class="cards-grid" aria-label="Summary metrics">
+      <article class="card">
+        <div class="card-label">Total Requests</div>
+        <div id="card-requests" class="card-value">Loading...</div>
+        <div id="card-requests-sub" class="card-sub">All recorded gateway calls</div>
+      </article>
+
+      <article class="card">
+        <div class="card-label">Errors</div>
+        <div id="card-errors" class="card-value">Loading...</div>
+        <div id="card-error-rate" class="card-sub">Error rate: --</div>
+      </article>
+
+      <article class="card">
+        <div class="card-label">Cache Hit Rate</div>
+        <div id="card-cache-rate" class="card-value">Loading...</div>
+        <div id="card-cache-hits" class="card-sub">Cache hits: --</div>
+      </article>
+
+      <article class="card">
+        <div class="card-label">Estimated Cost (USD)</div>
+        <div id="card-cost" class="card-value">Loading...</div>
+        <div class="card-sub">Cache hits billed at $0.00</div>
+      </article>
+    </section>
+
+    <section class="panel" aria-label="Request volume time series">
+      <div class="panel-header">
+        <h2>Request Volume Over Time</h2>
+        <div class="toolbar">
+          <label for="bucket-select" class="card-sub">Bucket:</label>
+          <select id="bucket-select">
+            <option value="hour" selected>Hour</option>
+            <option value="minute">Minute</option>
+          </select>
+        </div>
+      </div>
+      <div id="chart-status" class="status-note">Loading time-series metrics...</div>
+      <div class="chart-wrap">
+        <canvas id="volume-chart" aria-label="Request volume line chart"></canvas>
+      </div>
+    </section>
+
+    <section class="panel" aria-label="Recent requests">
+      <div class="panel-header">
+        <h2>Recent Requests (Sanitized)</h2>
+        <form id="request-search-form" class="toolbar">
+          <input
+            id="request-id-input"
+            type="text"
+            placeholder="Filter by request ID (e.g. req_...)"
+            aria-label="Filter by request ID"
+          />
+          <button type="submit">Search</button>
+          <button id="reset-search-btn" type="button" class="secondary">Reset</button>
+        </form>
+      </div>
+      <div id="requests-status" class="status-note">Loading recent requests...</div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Request ID</th>
+              <th>Timestamp (UTC)</th>
+              <th>Provider</th>
+              <th>Model</th>
+              <th>Status</th>
+              <th>Latency</th>
+              <th>Cache</th>
+              <th>Cost (USD)</th>
+            </tr>
+          </thead>
+          <tbody id="requests-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    (function () {
+      const authModeEl = document.getElementById("auth-mode");
+      const authTokenEl = document.getElementById("auth-token");
+      const refreshBtn = document.getElementById("refresh-btn");
+      const clearAuthBtn = document.getElementById("clear-auth-btn");
+      const globalErrorEl = document.getElementById("global-error");
+
+      const cardRequestsEl = document.getElementById("card-requests");
+      const cardErrorsEl = document.getElementById("card-errors");
+      const cardErrorRateEl = document.getElementById("card-error-rate");
+      const cardCacheRateEl = document.getElementById("card-cache-rate");
+      const cardCacheHitsEl = document.getElementById("card-cache-hits");
+      const cardCostEl = document.getElementById("card-cost");
+
+      const bucketSelectEl = document.getElementById("bucket-select");
+      const chartStatusEl = document.getElementById("chart-status");
+      const chartCanvas = document.getElementById("volume-chart");
+
+      const searchForm = document.getElementById("request-search-form");
+      const requestIdInput = document.getElementById("request-id-input");
+      const resetSearchBtn = document.getElementById("reset-search-btn");
+      const requestsStatusEl = document.getElementById("requests-status");
+      const requestsTbody = document.getElementById("requests-tbody");
+
+      let volumeChart = null;
+
+      function buildAuthHeaders() {
+        const token = authTokenEl.value.trim();
+        if (!token) return {};
+        if (authModeEl.value === "admin_secret") {
+          return { "X-Admin-Secret": token };
+        }
+        return { Authorization: "Bearer " + token };
+      }
+
+      function showGlobalError(message) {
+        if (!message) {
+          globalErrorEl.textContent = "";
+          globalErrorEl.classList.add("hidden");
+          return;
+        }
+        globalErrorEl.textContent = message;
+        globalErrorEl.classList.remove("hidden");
+      }
+
+      async function fetchJson(url) {
+        const response = await fetch(url, { headers: buildAuthHeaders() });
+        if (!response.ok) {
+          let detail = "HTTP " + response.status;
+          try {
+            const payload = await response.json();
+            if (payload && payload.detail) {
+              detail = typeof payload.detail === "string" ? payload.detail : JSON.stringify(payload.detail);
+            }
+          } catch (_) {
+            // Ignore non-JSON error payloads
+          }
+          const err = new Error(detail);
+          err.status = response.status;
+          throw err;
+        }
+        return response.json();
+      }
+
+      async function loadSummary() {
+        cardRequestsEl.textContent = "...";
+        cardErrorsEl.textContent = "...";
+        cardCacheRateEl.textContent = "...";
+        cardCostEl.textContent = "...";
+
+        try {
+          const data = await fetchJson("/v1/stats/summary");
+          cardRequestsEl.textContent = String(data.total_requests ?? 0);
+          cardErrorsEl.textContent = String(data.error_count ?? 0);
+          cardErrorRateEl.textContent = "Error rate: " + ((data.error_rate ?? 0) * 100).toFixed(1) + "%";
+          cardCacheRateEl.textContent = ((data.cache_hit_rate ?? 0) * 100).toFixed(1) + "%";
+          cardCacheHitsEl.textContent = "Cache hits: " + String(data.cache_hits ?? 0);
+          cardCostEl.textContent = "$" + Number(data.total_cost_usd ?? 0).toFixed(6);
+        } catch (err) {
+          cardRequestsEl.textContent = "--";
+          cardErrorsEl.textContent = "--";
+          cardCacheRateEl.textContent = "--";
+          cardCostEl.textContent = "--";
+          showGlobalError("Failed to load summary metrics: " + err.message);
+        }
+      }
+
+      function renderChart(points) {
+        if (typeof Chart === "undefined") {
+          chartStatusEl.textContent = "Chart.js library is unavailable in this environment.";
+          chartStatusEl.classList.remove("hidden");
+          return;
+        }
+
+        const labels = points.map((p) => {
+          const dt = new Date(p.bucket_start);
+          return Number.isNaN(dt.getTime()) ? p.bucket_start : dt.toISOString().slice(0, 16).replace("T", " ");
+        });
+        const requestsSeries = points.map((p) => p.requests);
+        const errorsSeries = points.map((p) => p.error_count);
+
+        if (volumeChart) {
+          volumeChart.destroy();
+          volumeChart = null;
+        }
+
+        volumeChart = new Chart(chartCanvas.getContext("2d"), {
+          type: "line",
+          data: {
+            labels,
+            datasets: [
+              {
+                label: "Requests",
+                data: requestsSeries,
+                borderColor: "#38bdf8",
+                backgroundColor: "rgba(56, 189, 248, 0.16)",
+                tension: 0.25,
+                fill: true,
+              },
+              {
+                label: "Errors",
+                data: errorsSeries,
+                borderColor: "#f87171",
+                backgroundColor: "rgba(248, 113, 113, 0.12)",
+                tension: 0.25,
+                fill: false,
+              },
+            ],
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            scales: {
+              x: { ticks: { color: "#94a3b8" }, grid: { color: "rgba(148, 163, 184, 0.1)" } },
+              y: { beginAtZero: true, ticks: { precision: 0, color: "#94a3b8" }, grid: { color: "rgba(148, 163, 184, 0.1)" } },
+            },
+            plugins: {
+              legend: { labels: { color: "#f1f5f9" } },
+            },
+          },
+        });
+      }
+
+      async function loadTimeseries() {
+        const bucket = bucketSelectEl.value || "hour";
+        chartStatusEl.textContent = "Loading time-series metrics...";
+        chartStatusEl.classList.remove("hidden");
+
+        try {
+          const points = await fetchJson("/v1/stats/timeseries?bucket=" + encodeURIComponent(bucket));
+          if (!points.length) {
+            if (volumeChart) {
+              volumeChart.destroy();
+              volumeChart = null;
+            }
+            chartStatusEl.textContent = "No requests recorded yet for this window.";
+            return;
+          }
+          chartStatusEl.classList.add("hidden");
+          renderChart(points);
+        } catch (err) {
+          if (volumeChart) {
+            volumeChart.destroy();
+            volumeChart = null;
+          }
+          if (err.status === 401 || err.status === 403) {
+            chartStatusEl.textContent = "Time-series chart requires an API key or Admin secret above (" + err.message + ").";
+          } else {
+            chartStatusEl.textContent = "Failed to load time-series chart: " + err.message;
+          }
+        }
+      }
+
+      function createCell(text, className) {
+        const td = document.createElement("td");
+        if (className) td.className = className;
+        td.textContent = text;
+        return td;
+      }
+
+      function createBadgeCell(text, badgeClass) {
+        const td = document.createElement("td");
+        const span = document.createElement("span");
+        span.className = "badge " + badgeClass;
+        span.textContent = text;
+        td.appendChild(span);
+        return td;
+      }
+
+      async function loadRequests() {
+        requestsStatusEl.textContent = "Loading recent requests...";
+        requestsStatusEl.classList.remove("hidden");
+        requestsTbody.replaceChildren();
+
+        const reqId = requestIdInput.value.trim();
+        const params = new URLSearchParams({ limit: "25" });
+        if (reqId) params.set("request_id", reqId);
+
+        try {
+          const rows = await fetchJson("/v1/requests?" + params.toString());
+          if (!rows.length) {
+            requestsStatusEl.textContent = reqId
+              ? "No requests matched request ID '" + reqId + "'."
+              : "No request logs found yet.";
+            return;
+          }
+
+          requestsStatusEl.classList.add("hidden");
+          for (const row of rows) {
+            const tr = document.createElement("tr");
+            tr.appendChild(createCell(row.request_id || "--", "mono"));
+            tr.appendChild(createCell(row.created_at ? String(row.created_at).replace("T", " ").slice(0, 19) : "--", "mono"));
+            tr.appendChild(createCell(row.provider || "--"));
+            tr.appendChild(createCell(row.model || "--", "mono"));
+            tr.appendChild(createBadgeCell(row.status || "unknown", row.status === "success" ? "ok" : "err"));
+            tr.appendChild(createCell(String(row.latency_ms ?? 0) + " ms"));
+            tr.appendChild(row.cache_hit ? createBadgeCell("HIT", "cache") : createCell("MISS"));
+            tr.appendChild(createCell("$" + Number(row.cost_usd ?? 0).toFixed(6), "mono"));
+            requestsTbody.appendChild(tr);
+          }
+        } catch (err) {
+          requestsStatusEl.textContent = "Failed to load request logs: " + err.message;
+        }
+      }
+
+      async function refreshAll() {
+        showGlobalError("");
+        await Promise.all([loadSummary(), loadTimeseries(), loadRequests()]);
+      }
+
+      refreshBtn.addEventListener("click", refreshAll);
+      clearAuthBtn.addEventListener("click", () => {
+        authTokenEl.value = "";
+        refreshAll();
+      });
+      bucketSelectEl.addEventListener("change", loadTimeseries);
+      searchForm.addEventListener("submit", (e) => {
+        e.preventDefault();
+        loadRequests();
+      });
+      resetSearchBtn.addEventListener("click", () => {
+        requestIdInput.value = "";
+        loadRequests();
+      });
+
+      window.addEventListener("DOMContentLoaded", refreshAll);
+    })();
+  </script>
+</body>
+</html>
