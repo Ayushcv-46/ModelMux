@@ -15,10 +15,12 @@ SENSITIVE_PATTERNS = [
     (re.compile(r"\b((?:g?sk[-_])[A-Za-z0-9_\-\.]{8,})\b", re.IGNORECASE), r"[REDACTED_API_KEY]"),
     # Google Gemini API key format (e.g. AIzaSy...)
     (re.compile(r"\b(AIza[0-9A-Za-z\-_]{20,})\b"), r"[REDACTED_API_KEY]"),
+    # ModelMux API key format (e.g. mm_...)
+    (re.compile(r"\b(mm_[0-9A-Za-z\-_]{16,})\b"), r"[REDACTED_API_KEY]"),
     # URI query parameters and headers: key=..., api_key=..., token=..., secret=...
     (re.compile(r"((?:api[_-]?key|key|token|secret|password)=)[^&\s]+", re.IGNORECASE), r"\1[REDACTED]"),
-    # Generic Authorization: header lines
-    (re.compile(r"(Authorization:\s*)[^\r\n]+", re.IGNORECASE), r"\1[REDACTED]"),
+    # Generic Authorization, X-API-Key, and X-Admin-Secret header lines
+    (re.compile(r"((?:Authorization|X-API-Key|X-Admin-Secret):\s*)[^\r\n]+", re.IGNORECASE), r"\1[REDACTED]"),
 ]
 
 

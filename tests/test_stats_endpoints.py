@@ -327,6 +327,51 @@ def test_timeseries_endpoint_minute_and_hour_buckets_and_validation(stats_api_db
     )
 
 
+def test_timeseries_endpoint_tenant_isolation_and_cross_tenant_rejection(stats_api_db):
+    """Non-admin keys only see their own timeseries buckets and get 403 for other tenants."""
+    client = TestClient(app)
+
+    # tenant-alpha has 5 requests: 10:00 (2), 10:01 (2, 1 err), 11:10 (1, mock $0.005)
+    alpha_resp = client.get(
+        "/v1/stats/timeseries",
+        headers={"Authorization": f"Bearer {stats_api_db['key_a1']}"},
+        params={"bucket": "minute"},
+    )
+    assert alpha_resp.status_code == 200
+    alpha_pts = alpha_resp.json()
+    assert sum(p["requests"] for p in alpha_pts) == 5
+    assert sum(p["error_count"] for p in alpha_pts) == 1
+    assert sum(p["cost_usd"] for p in alpha_pts) == pytest.approx(0.011)
+
+    # tenant-beta has 1 request at 11:10 ($0.004)
+    beta_resp = client.get(
+        "/v1/stats/timeseries",
+        headers={"Authorization": f"Bearer {stats_api_db['key_b']}"},
+        params={"bucket": "minute"},
+    )
+    assert beta_resp.status_code == 200
+    beta_pts = beta_resp.json()
+    assert len(beta_pts) == 1
+    assert beta_pts[0]["bucket_start"].startswith("2026-12-25T11:10:00")
+    assert beta_pts[0]["requests"] == 1
+    assert beta_pts[0]["cost_usd"] == pytest.approx(0.004)
+
+    # Explicit cross-tenant query must return 403 Forbidden
+    forbidden_alpha = client.get(
+        "/v1/stats/timeseries",
+        headers={"Authorization": f"Bearer {stats_api_db['key_a1']}"},
+        params={"bucket": "minute", "tenant_id": "tenant-beta"},
+    )
+    assert forbidden_alpha.status_code == 403
+
+    forbidden_beta = client.get(
+        "/v1/stats/timeseries",
+        headers={"Authorization": f"Bearer {stats_api_db['key_b']}"},
+        params={"bucket": "hour", "tenant_id": "tenant-alpha"},
+    )
+    assert forbidden_beta.status_code == 403
+
+
 def test_live_chat_increments_key_requests_cost_and_throttled_count(stats_api_db):
     """Live /v1/chat calls + 429 throttling are reflected accurately in GET /v1/stats/keys."""
     session = stats_api_db["session"]

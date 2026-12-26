@@ -37,6 +37,7 @@ from app.providers.mock import MockProvider
 from app.providers.ollama import OllamaProvider
 from app.ratelimit import InMemoryRateLimiter, RateLimiter
 from app.reliability import execute_fallback_chain, execute_with_timeout, retry
+from app.reliability.sanitizer import sanitize_error_message
 from app.routing.router import Router
 from app.routing.strategy import (
     ExplicitStrategy,
@@ -234,7 +235,7 @@ async def provider_error_handler(request: Request, exc: ProviderError):
         content={
             "error": {
                 "type": type(exc).__name__,
-                "message": exc.message,
+                "message": sanitize_error_message(exc.message),
                 "provider": exc.provider,
             }
         },

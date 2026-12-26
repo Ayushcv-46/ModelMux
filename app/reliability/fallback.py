@@ -152,9 +152,9 @@ async def execute_fallback_chain(
                 cb.record_failure(err)
 
             logger.warning(
-                f"Provider '{provider_name}' failed after attempts: {err}. Falling back to next candidate..."
+                f"Provider '{provider_name}' failed after attempts: {sanitize_error(err)}. Falling back to next candidate..."
             )
-            errors.append({"provider": provider_name, "error": str(err)})
+            errors.append({"provider": provider_name, "error": sanitize_error(err) or type(err).__name__})
             last_exception = err
 
     # If only a single provider was attempted and failed, preserve its specific error (504, 429, etc.)

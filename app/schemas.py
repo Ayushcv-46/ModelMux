@@ -4,17 +4,31 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
+MAX_MESSAGE_CHARS = 32_000
+MAX_MESSAGES = 100
+MAX_TOTAL_CONTENT_CHARS = 100_000
+
+
 class Message(BaseModel):
     role: Literal["system", "user", "assistant"]
-    content: str = Field(min_length=1)
+    content: str = Field(min_length=1, max_length=MAX_MESSAGE_CHARS)
 
 
 class ChatRequest(BaseModel):
-    messages: list[Message] = Field(min_length=1)
+    messages: list[Message] = Field(min_length=1, max_length=MAX_MESSAGES)
     model: str | None = None
     max_tokens: int = Field(default=256, ge=1, le=4096)
     temperature: float = Field(default=1.0, ge=0, le=2)
     force_cache: bool = False
+
+    @model_validator(mode="after")
+    def validate_total_payload_size(self) -> "ChatRequest":
+        total_chars = sum(len(m.content) for m in self.messages)
+        if total_chars > MAX_TOTAL_CONTENT_CHARS:
+            raise ValueError(
+                f"Total message content length ({total_chars}) exceeds maximum of {MAX_TOTAL_CONTENT_CHARS} characters."
+            )
+        return self
 
 
 class ChatResponse(BaseModel):
