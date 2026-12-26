@@ -12,9 +12,16 @@
     <header class="header">
       <div class="brand">
         <h1>ModelMux Gateway</h1>
-        <p>Live request volume, error rates, cache efficiency, and estimated token spend</p>
+        <p>Live request volume, provider p95 latency, per-key cost, and sanitized request logs</p>
       </div>
       <div class="auth-controls">
+        <select id="time-range-select" aria-label="Time range">
+          <option value="15m">Last 15 min</option>
+          <option value="1h">Last 1 hour</option>
+          <option value="24h">Last 24 hours</option>
+          <option value="7d">Last 7 days</option>
+          <option value="all" selected>All time</option>
+        </select>
         <select id="auth-mode" aria-label="Credential type">
           <option value="api_key">API Key (Bearer)</option>
           <option value="admin_secret">Admin Secret</option>
@@ -28,6 +35,10 @@
         />
         <button id="refresh-btn" type="button">Refresh</button>
         <button id="clear-auth-btn" type="button" class="secondary">Clear</button>
+        <label class="refresh-meta" title="Automatically refresh dashboard every 10 seconds">
+          <input id="auto-refresh-toggle" type="checkbox" checked />
+          <span id="refresh-status">Auto 10s</span>
+        </label>
       </div>
     </header>
 
@@ -59,20 +70,58 @@
       </article>
     </section>
 
-    <section class="panel" aria-label="Request volume time series">
-      <div class="panel-header">
-        <h2>Request Volume Over Time</h2>
-        <div class="toolbar">
-          <label for="bucket-select" class="card-sub">Bucket:</label>
-          <select id="bucket-select">
-            <option value="hour" selected>Hour</option>
-            <option value="minute">Minute</option>
-          </select>
+    <div class="charts-grid">
+      <section class="panel" aria-label="Request volume time series">
+        <div class="panel-header">
+          <h2>Request Volume Over Time</h2>
+          <div class="toolbar">
+            <label for="bucket-select" class="card-sub">Bucket:</label>
+            <select id="bucket-select">
+              <option value="hour" selected>Hour</option>
+              <option value="minute">Minute</option>
+            </select>
+          </div>
         </div>
+        <div id="chart-status" class="status-note">Loading time-series metrics...</div>
+        <div class="chart-wrap">
+          <canvas id="volume-chart" aria-label="Request volume line chart"></canvas>
+        </div>
+      </section>
+
+      <section class="panel" aria-label="Provider p95 latency">
+        <div class="panel-header">
+          <h2>Provider p95 Latency (ms)</h2>
+          <span class="card-sub">Inclusive 95th percentile</span>
+        </div>
+        <div id="latency-status" class="status-note">Loading provider latency metrics...</div>
+        <div class="chart-wrap">
+          <canvas id="latency-chart" aria-label="Provider p95 latency bar chart"></canvas>
+        </div>
+      </section>
+    </div>
+
+    <section class="panel" aria-label="API key cost and usage">
+      <div class="panel-header">
+        <h2>Cost &amp; Usage per API Key</h2>
+        <span class="card-sub">Scoped to owner key or global with Admin Secret</span>
       </div>
-      <div id="chart-status" class="status-note">Loading time-series metrics...</div>
-      <div class="chart-wrap">
-        <canvas id="volume-chart" aria-label="Request volume line chart"></canvas>
+      <div id="keys-status" class="status-note">Loading API key usage...</div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Key Name</th>
+              <th>Key ID</th>
+              <th>Tenant</th>
+              <th>Status</th>
+              <th>Limit (/min)</th>
+              <th>Requests</th>
+              <th>Throttled (429)</th>
+              <th>Estimated Cost (USD)</th>
+            </tr>
+          </thead>
+          <tbody id="keys-tbody"></tbody>
+        </table>
       </div>
     </section>
 
@@ -113,10 +162,21 @@
 
   <script>
     (function () {
+      const AUTO_REFRESH_MS = 10000;
+      const RANGE_DURATIONS_MS = {
+        "15m": 15 * 60 * 1000,
+        "1h": 60 * 60 * 1000,
+        "24h": 24 * 60 * 60 * 1000,
+        "7d": 7 * 24 * 60 * 60 * 1000,
+      };
+
+      const timeRangeSelectEl = document.getElementById("time-range-select");
       const authModeEl = document.getElementById("auth-mode");
       const authTokenEl = document.getElementById("auth-token");
       const refreshBtn = document.getElementById("refresh-btn");
       const clearAuthBtn = document.getElementById("clear-auth-btn");
+      const autoRefreshToggleEl = document.getElementById("auto-refresh-toggle");
+      const refreshStatusEl = document.getElementById("refresh-status");
       const globalErrorEl = document.getElementById("global-error");
 
       const cardRequestsEl = document.getElementById("card-requests");
@@ -130,6 +190,12 @@
       const chartStatusEl = document.getElementById("chart-status");
       const chartCanvas = document.getElementById("volume-chart");
 
+      const latencyStatusEl = document.getElementById("latency-status");
+      const latencyCanvas = document.getElementById("latency-chart");
+
+      const keysStatusEl = document.getElementById("keys-status");
+      const keysTbody = document.getElementById("keys-tbody");
+
       const searchForm = document.getElementById("request-search-form");
       const requestIdInput = document.getElementById("request-id-input");
       const resetSearchBtn = document.getElementById("reset-search-btn");
@@ -137,6 +203,10 @@
       const requestsTbody = document.getElementById("requests-tbody");
 
       let volumeChart = null;
+      let latencyChart = null;
+      let isRefreshing = false;
+      let pendingRefresh = false;
+      let refreshTimerId = null;
 
       function buildAuthHeaders() {
         const token = authTokenEl.value.trim();
@@ -147,6 +217,32 @@
         return { Authorization: "Bearer " + token };
       }
 
+      function buildTimeRangeParams() {
+        const params = new URLSearchParams();
+        const selection = timeRangeSelectEl.value || "all";
+        const durationMs = RANGE_DURATIONS_MS[selection];
+        if (durationMs) {
+          const now = new Date();
+          const start = new Date(now.getTime() - durationMs);
+          params.set("from", start.toISOString());
+          params.set("to", now.toISOString());
+        }
+        return params;
+      }
+
+      function buildUrlWithParams(basePath, extraParams) {
+        const params = buildTimeRangeParams();
+        if (extraParams) {
+          for (const [k, v] of Object.entries(extraParams)) {
+            if (v !== undefined && v !== null && v !== "") {
+              params.set(k, String(v));
+            }
+          }
+        }
+        const qs = params.toString();
+        return qs ? basePath + "?" + qs : basePath;
+      }
+
       function showGlobalError(message) {
         if (!message) {
           globalErrorEl.textContent = "";
@@ -155,6 +251,19 @@
         }
         globalErrorEl.textContent = message;
         globalErrorEl.classList.remove("hidden");
+      }
+
+      function destroyChartSafely(chartRef, canvas) {
+        if (chartRef) {
+          chartRef.destroy();
+        }
+        if (typeof Chart !== "undefined" && typeof Chart.getChart === "function" && canvas) {
+          const existing = Chart.getChart(canvas);
+          if (existing) {
+            existing.destroy();
+          }
+        }
+        return null;
       }
 
       async function fetchJson(url) {
@@ -177,13 +286,8 @@
       }
 
       async function loadSummary() {
-        cardRequestsEl.textContent = "...";
-        cardErrorsEl.textContent = "...";
-        cardCacheRateEl.textContent = "...";
-        cardCostEl.textContent = "...";
-
         try {
-          const data = await fetchJson("/v1/stats/summary");
+          const data = await fetchJson(buildUrlWithParams("/v1/stats/summary"));
           cardRequestsEl.textContent = String(data.total_requests ?? 0);
           cardErrorsEl.textContent = String(data.error_count ?? 0);
           cardErrorRateEl.textContent = "Error rate: " + ((data.error_rate ?? 0) * 100).toFixed(1) + "%";
@@ -199,7 +303,7 @@
         }
       }
 
-      function renderChart(points) {
+      function renderVolumeChart(points) {
         if (typeof Chart === "undefined") {
           chartStatusEl.textContent = "Chart.js library is unavailable in this environment.";
           chartStatusEl.classList.remove("hidden");
@@ -213,10 +317,7 @@
         const requestsSeries = points.map((p) => p.requests);
         const errorsSeries = points.map((p) => p.error_count);
 
-        if (volumeChart) {
-          volumeChart.destroy();
-          volumeChart = null;
-        }
+        volumeChart = destroyChartSafely(volumeChart, chartCanvas);
 
         volumeChart = new Chart(chartCanvas.getContext("2d"), {
           type: "line",
@@ -242,6 +343,7 @@
             ],
           },
           options: {
+            animation: false,
             responsive: true,
             maintainAspectRatio: false,
             scales: {
@@ -257,30 +359,97 @@
 
       async function loadTimeseries() {
         const bucket = bucketSelectEl.value || "hour";
-        chartStatusEl.textContent = "Loading time-series metrics...";
-        chartStatusEl.classList.remove("hidden");
 
         try {
-          const points = await fetchJson("/v1/stats/timeseries?bucket=" + encodeURIComponent(bucket));
+          const points = await fetchJson(buildUrlWithParams("/v1/stats/timeseries", { bucket }));
           if (!points.length) {
-            if (volumeChart) {
-              volumeChart.destroy();
-              volumeChart = null;
-            }
+            volumeChart = destroyChartSafely(volumeChart, chartCanvas);
             chartStatusEl.textContent = "No requests recorded yet for this window.";
+            chartStatusEl.classList.remove("hidden");
             return;
           }
           chartStatusEl.classList.add("hidden");
-          renderChart(points);
+          renderVolumeChart(points);
         } catch (err) {
-          if (volumeChart) {
-            volumeChart.destroy();
-            volumeChart = null;
-          }
+          volumeChart = destroyChartSafely(volumeChart, chartCanvas);
+          chartStatusEl.classList.remove("hidden");
           if (err.status === 401 || err.status === 403) {
             chartStatusEl.textContent = "Time-series chart requires an API key or Admin secret above (" + err.message + ").";
           } else {
             chartStatusEl.textContent = "Failed to load time-series chart: " + err.message;
+          }
+        }
+      }
+
+      function renderLatencyChart(providers) {
+        if (typeof Chart === "undefined") {
+          latencyStatusEl.textContent = "Chart.js library is unavailable in this environment.";
+          latencyStatusEl.classList.remove("hidden");
+          return;
+        }
+
+        const labels = providers.map((p) => p.provider);
+        const p95Values = providers.map((p) => p.p95_ms);
+        const p50Values = providers.map((p) => p.p50_ms);
+
+        latencyChart = destroyChartSafely(latencyChart, latencyCanvas);
+
+        latencyChart = new Chart(latencyCanvas.getContext("2d"), {
+          type: "bar",
+          data: {
+            labels,
+            datasets: [
+              {
+                label: "p95 Latency (ms)",
+                data: p95Values,
+                backgroundColor: "rgba(56, 189, 248, 0.72)",
+                borderColor: "#38bdf8",
+                borderWidth: 1,
+                borderRadius: 6,
+              },
+              {
+                label: "p50 Latency (ms)",
+                data: p50Values,
+                backgroundColor: "rgba(16, 185, 129, 0.6)",
+                borderColor: "#10b981",
+                borderWidth: 1,
+                borderRadius: 6,
+              },
+            ],
+          },
+          options: {
+            animation: false,
+            responsive: true,
+            maintainAspectRatio: false,
+            scales: {
+              x: { ticks: { color: "#94a3b8" }, grid: { color: "rgba(148, 163, 184, 0.1)" } },
+              y: { beginAtZero: true, ticks: { color: "#94a3b8" }, grid: { color: "rgba(148, 163, 184, 0.1)" } },
+            },
+            plugins: {
+              legend: { labels: { color: "#f1f5f9" } },
+            },
+          },
+        });
+      }
+
+      async function loadProviderLatency() {
+        try {
+          const providers = await fetchJson(buildUrlWithParams("/v1/stats/providers"));
+          if (!providers.length) {
+            latencyChart = destroyChartSafely(latencyChart, latencyCanvas);
+            latencyStatusEl.textContent = "No provider latency data for this window.";
+            latencyStatusEl.classList.remove("hidden");
+            return;
+          }
+          latencyStatusEl.classList.add("hidden");
+          renderLatencyChart(providers);
+        } catch (err) {
+          latencyChart = destroyChartSafely(latencyChart, latencyCanvas);
+          latencyStatusEl.classList.remove("hidden");
+          if (err.status === 401 || err.status === 403) {
+            latencyStatusEl.textContent = "Provider latency chart requires an API key or Admin secret above (" + err.message + ").";
+          } else {
+            latencyStatusEl.textContent = "Failed to load provider latency: " + err.message;
           }
         }
       }
@@ -301,9 +470,42 @@
         return td;
       }
 
+      async function loadKeyStats() {
+        keysTbody.replaceChildren();
+
+        try {
+          const items = await fetchJson(buildUrlWithParams("/v1/stats/keys"));
+          if (!items.length) {
+            keysStatusEl.textContent = "No API keys found for this scope.";
+            keysStatusEl.classList.remove("hidden");
+            return;
+          }
+
+          keysStatusEl.classList.add("hidden");
+          const sorted = [...items].sort((a, b) => (b.cost_usd - a.cost_usd) || (b.requests - a.requests));
+          for (const item of sorted) {
+            const tr = document.createElement("tr");
+            tr.appendChild(createCell(item.name || "--"));
+            tr.appendChild(createCell(String(item.key_id), "mono"));
+            tr.appendChild(createCell(item.tenant_id || "--", "mono"));
+            tr.appendChild(createBadgeCell(item.active ? "Active" : "Revoked", item.active ? "ok" : "err"));
+            tr.appendChild(createCell(String(item.rate_limit ?? 0)));
+            tr.appendChild(createCell(String(item.requests ?? 0)));
+            tr.appendChild(createCell(String(item.throttled_count ?? 0)));
+            tr.appendChild(createCell("$" + Number(item.cost_usd ?? 0).toFixed(6), "mono"));
+            keysTbody.appendChild(tr);
+          }
+        } catch (err) {
+          if (err.status === 401 || err.status === 403) {
+            keysStatusEl.textContent = "Per-key usage table requires an API key or Admin secret above (" + err.message + ").";
+          } else {
+            keysStatusEl.textContent = "Failed to load API key stats: " + err.message;
+          }
+          keysStatusEl.classList.remove("hidden");
+        }
+      }
+
       async function loadRequests() {
-        requestsStatusEl.textContent = "Loading recent requests...";
-        requestsStatusEl.classList.remove("hidden");
         requestsTbody.replaceChildren();
 
         const reqId = requestIdInput.value.trim();
@@ -316,6 +518,7 @@
             requestsStatusEl.textContent = reqId
               ? "No requests matched request ID '" + reqId + "'."
               : "No request logs found yet.";
+            requestsStatusEl.classList.remove("hidden");
             return;
           }
 
@@ -334,20 +537,69 @@
           }
         } catch (err) {
           requestsStatusEl.textContent = "Failed to load request logs: " + err.message;
+          requestsStatusEl.classList.remove("hidden");
         }
       }
 
-      async function refreshAll() {
-        showGlobalError("");
-        await Promise.all([loadSummary(), loadTimeseries(), loadRequests()]);
+      function updateRefreshStatusLabel(suffix) {
+        if (!autoRefreshToggleEl.checked) {
+          refreshStatusEl.textContent = "Paused";
+          return;
+        }
+        refreshStatusEl.textContent = suffix ? "Auto 10s · " + suffix : "Auto 10s";
       }
 
-      refreshBtn.addEventListener("click", refreshAll);
+      async function refreshAll(userInitiated) {
+        if (isRefreshing) {
+          if (userInitiated) pendingRefresh = true;
+          return;
+        }
+
+        isRefreshing = true;
+        refreshBtn.disabled = true;
+        showGlobalError("");
+
+        try {
+          await Promise.all([
+            loadSummary(),
+            loadTimeseries(),
+            loadProviderLatency(),
+            loadKeyStats(),
+            loadRequests(),
+          ]);
+          updateRefreshStatusLabel(new Date().toLocaleTimeString([], { hour12: false }));
+        } finally {
+          isRefreshing = false;
+          refreshBtn.disabled = false;
+          if (pendingRefresh) {
+            pendingRefresh = false;
+            await refreshAll(false);
+          }
+        }
+      }
+
+      function startAutoRefresh() {
+        if (refreshTimerId !== null) {
+          clearInterval(refreshTimerId);
+          refreshTimerId = null;
+        }
+        if (autoRefreshToggleEl.checked) {
+          refreshTimerId = setInterval(() => {
+            refreshAll(false);
+          }, AUTO_REFRESH_MS);
+        }
+        updateRefreshStatusLabel("");
+      }
+
+      refreshBtn.addEventListener("click", () => refreshAll(true));
       clearAuthBtn.addEventListener("click", () => {
         authTokenEl.value = "";
-        refreshAll();
+        refreshAll(true);
       });
+      timeRangeSelectEl.addEventListener("change", () => refreshAll(true));
       bucketSelectEl.addEventListener("change", loadTimeseries);
+      autoRefreshToggleEl.addEventListener("change", startAutoRefresh);
+
       searchForm.addEventListener("submit", (e) => {
         e.preventDefault();
         loadRequests();
@@ -357,7 +609,10 @@
         loadRequests();
       });
 
-      window.addEventListener("DOMContentLoaded", refreshAll);
+      window.addEventListener("DOMContentLoaded", () => {
+        startAutoRefresh();
+        refreshAll(false);
+      });
     })();
   </script>
 </body>

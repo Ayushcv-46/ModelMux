@@ -68,11 +68,23 @@ def test_dashboard_html_and_css_served():
     # Summary cards
     for elem_id in ("card-requests", "card-errors", "card-cache-rate", "card-cost"):
         assert elem_id in html
-    # Chart.js + timeseries canvas
+    # Chart.js + timeseries canvas + Day 48 provider p95 latency bar chart
     assert "chart.umd.min.js" in html
     assert "volume-chart" in html
+    assert "latency-chart" in html
+    assert "latency-status" in html
     assert "/v1/stats/summary" in html
     assert "/v1/stats/timeseries" in html
+    assert "/v1/stats/providers" in html
+    assert "/v1/stats/keys" in html
+    # Day 48 API key table, time-range selector, and 10s auto-refresh + guards
+    assert "keys-tbody" in html
+    assert "keys-status" in html
+    assert "time-range-select" in html
+    assert "auto-refresh-toggle" in html
+    assert "AUTO_REFRESH_MS = 10000" in html
+    assert "isRefreshing" in html
+    assert "destroyChartSafely" in html
     # Request ID search + error/loading elements
     assert "request-id-input" in html
     assert "global-error" in html
@@ -83,6 +95,7 @@ def test_dashboard_html_and_css_served():
     assert css_resp.status_code == 200
     assert "text/css" in css_resp.headers["content-type"]
     assert ".cards-grid" in css_resp.text
+    assert ".charts-grid" in css_resp.text
 
 
 def test_dashboard_assets_contain_no_secrets():
@@ -139,3 +152,53 @@ def test_dashboard_backing_apis_and_request_id_filter(dashboard_db):
     serialized = str(rows[0])
     assert "Confidential prompt" not in serialized
     assert api_key not in serialized
+
+
+def test_dashboard_day48_provider_latency_key_table_and_time_filters(dashboard_db):
+    """Verify /v1/stats/providers, /v1/stats/keys, and time-range filtering for Day 48 views."""
+    from datetime import datetime, timedelta, timezone
+
+    rec, api_key = create_api_key(dashboard_db, name="dash-d48", rate_limit=50, tenant_id="tenant-d48")
+    client = TestClient(app)
+    headers = {"Authorization": f"Bearer {api_key}"}
+
+    r = client.post(
+        "/v1/chat",
+        headers=headers,
+        json={"messages": [{"role": "user", "content": "Measure latency and cost"}], "temperature": 0.5},
+    )
+    assert r.status_code == 200
+
+    now = datetime.now(timezone.utc)
+    params = {
+        "from": (now - timedelta(minutes=15)).isoformat(),
+        "to": (now + timedelta(minutes=1)).isoformat(),
+    }
+
+    # Provider p95 latency bar chart API
+    prov_resp = client.get("/v1/stats/providers", headers=headers, params=params)
+    assert prov_resp.status_code == 200
+    prov_items = prov_resp.json()
+    assert len(prov_items) == 1
+    assert prov_items[0]["provider"] == "mock"
+    assert prov_items[0]["requests"] == 1
+    assert prov_items[0]["p95_ms"] >= 0
+
+    # Key cost & usage table API
+    keys_resp = client.get("/v1/stats/keys", headers=headers, params=params)
+    assert keys_resp.status_code == 200
+    key_items = keys_resp.json()
+    assert len(key_items) == 1
+    assert key_items[0]["key_id"] == rec.id
+    assert key_items[0]["requests"] == 1
+    assert key_items[0]["throttled_count"] == 0
+    assert key_items[0]["cost_usd"] > 0
+
+    # Future window returns empty lists cleanly across all Day 48 endpoints
+    future_params = {"from": (now + timedelta(days=1)).isoformat()}
+    assert client.get("/v1/stats/providers", headers=headers, params=future_params).json() == []
+    assert client.get("/v1/stats/timeseries", headers=headers, params=future_params).json() == []
+    future_keys = client.get("/v1/stats/keys", headers=headers, params=future_params).json()
+    assert len(future_keys) == 1
+    assert future_keys[0]["requests"] == 0
+    assert future_keys[0]["cost_usd"] == 0.0
