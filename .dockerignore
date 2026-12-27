@@ -1,0 +1,44 @@
+# Secrets and environment files
+.env
+.env.*
+!.env.example
+
+# Virtual environments
+venv/
+.venv/
+
+# Git metadata
+.git/
+.gitignore
+.github/
+
+# Python caches and test artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.coverage
+*.egg-info/
+
+# Local databases
+*.db
+*.sqlite
+*.sqlite3
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Tests, docs, and local tooling
+tests/
+docs/
+.agents/
+.ua/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+README.md
+pytest.ini
+docker-compose.yml
+Dockerfile
+.dockerignore
