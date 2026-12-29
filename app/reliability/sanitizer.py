@@ -6,6 +6,7 @@ are never leaked in attempt logs, database records, or error messages.
 
 import re
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 # Regular expression patterns for common credentials and sensitive tokens
 SENSITIVE_PATTERNS = [
@@ -48,3 +49,22 @@ def sanitize_error(err: Any) -> str | None:
     if not msg:
         return category
     return f"{category}: {sanitize_error_message(msg)}"
+
+
+def redact_url_password(url: str) -> str:
+    """Redact embedded passwords in connection URLs (e.g., DATABASE_URL, REDIS_URL) before logging."""
+    if not url:
+        return ""
+    try:
+        parts = urlsplit(url)
+        if parts.password is None:
+            return url
+        host = parts.hostname or ""
+        if ":" in host and not host.startswith("["):
+            host = f"[{host}]"
+        port = f":{parts.port}" if parts.port is not None else ""
+        user = parts.username or ""
+        netloc = f"{user}:[REDACTED]@{host}{port}"
+        return urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
+    except Exception:
+        return "[REDACTED_URL]"

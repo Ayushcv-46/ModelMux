@@ -1,12 +1,33 @@
 from datetime import datetime, timezone
+import os
 from typing import Generator
 from sqlalchemy import JSON, Boolean, DateTime, Float, Integer, String, create_engine, inspect, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker, Session
 
-DATABASE_URL = "sqlite:///./modelmux.db"
+from app.config import settings
 
-# connect_args={"check_same_thread": False} is required for SQLite when accessed by multi-threaded FastAPI workers
-engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
+
+def normalize_database_url(raw_url: str) -> str:
+    """Normalize postgres:// or postgresql:// URLs to use psycopg v3 driver."""
+    url = (raw_url or "").strip()
+    if url.startswith("postgres://"):
+        return "postgresql+psycopg://" + url[len("postgres://"):]
+    if url.startswith("postgresql://"):
+        return "postgresql+psycopg://" + url[len("postgresql://"):]
+    return url
+
+
+def create_db_engine(database_url: str | None = None):
+    """Create a SQLAlchemy engine compatible with both SQLite and PostgreSQL."""
+    url = normalize_database_url(database_url or os.getenv("DATABASE_URL") or settings.database_url)
+    if url.startswith("sqlite"):
+        return create_engine(url, connect_args={"check_same_thread": False})
+    return create_engine(url, pool_pre_ping=True)
+
+
+DATABASE_URL = normalize_database_url(os.getenv("DATABASE_URL") or settings.database_url)
+
+engine = create_db_engine(DATABASE_URL)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 
@@ -71,6 +92,7 @@ def init_db(target_engine=None) -> None:
 
     with bind.connect() as conn:
         inspector = inspect(bind)
+        bool_default = "FALSE" if bind.dialect.name == "postgresql" else "0"
         if "requests" in inspector.get_table_names():
             columns = [c["name"] for c in inspector.get_columns("requests")]
             if "request_id" not in columns:
@@ -82,7 +104,7 @@ def init_db(target_engine=None) -> None:
             if "tenant_id" not in columns:
                 conn.execute(text("ALTER TABLE requests ADD COLUMN tenant_id VARCHAR(50)"))
             if "cache_hit" not in columns:
-                conn.execute(text("ALTER TABLE requests ADD COLUMN cache_hit BOOLEAN NOT NULL DEFAULT 0"))
+                conn.execute(text(f"ALTER TABLE requests ADD COLUMN cache_hit BOOLEAN NOT NULL DEFAULT {bool_default}"))
             if "cost_usd" not in columns:
                 conn.execute(text("ALTER TABLE requests ADD COLUMN cost_usd FLOAT NOT NULL DEFAULT 0.0"))
             if "usage_source" not in columns:
@@ -106,5 +128,6 @@ def get_db() -> Generator[Session, None, None]:
         db.close()
 
 
-# Ensure default database schema and column migrations are applied on import
-init_db()
+# Auto-initialize SQLite immediately on import; PostgreSQL initializes in FastAPI lifespan
+if DATABASE_URL.startswith("sqlite"):
+    init_db()

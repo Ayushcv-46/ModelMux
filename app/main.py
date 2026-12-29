@@ -38,7 +38,7 @@ from app.providers.ollama import OllamaProvider
 from app.ratelimit import InMemoryRateLimiter, RateLimiter
 from app.reliability import execute_fallback_chain, execute_with_timeout, retry
 from app.reliability.circuit_breaker import get_breaker_snapshots
-from app.reliability.sanitizer import sanitize_error_message
+from app.reliability.sanitizer import redact_url_password, sanitize_error_message
 from app.routing.router import Router
 from app.routing.strategy import (
     ExplicitStrategy,
@@ -93,6 +93,7 @@ async def lifespan(app: FastAPI):
     # Initialize Async Redis connection (Day 33)
     cfg = load_yaml_config()
     redis_url = getattr(settings, "redis_url", None) or cfg.redis.url
+    safe_redis_url = redact_url_password(redis_url)
     try:
         redis_client = aioredis.from_url(
             redis_url,
@@ -101,11 +102,11 @@ async def lifespan(app: FastAPI):
         )
         await redis_client.ping()
         app.state.redis = redis_client
-        logger.info(f"Connected to Redis at {redis_url}")
+        logger.info(f"Connected to Redis at {safe_redis_url}")
     except Exception as exc:
         app.state.redis = None
         logger.warning(
-            f"Could not connect to Redis at {redis_url}: {exc}. Running in degraded mode without Redis."
+            f"Could not connect to Redis at {safe_redis_url}: {exc}. Running in degraded mode without Redis."
         )
 
     yield

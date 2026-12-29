@@ -14,6 +14,7 @@ try:
         routing_priority: str = "groq,gemini,ollama"
         admin_secret: str = "modelmux-admin-secret-dev"
         redis_url: str = "redis://localhost:6379/0"
+        database_url: str = "sqlite:///./modelmux.db"
 
         model_config = SettingsConfigDict(
             env_file=".env",
@@ -45,6 +46,7 @@ except ImportError:
             self.routing_priority: str = os.getenv("ROUTING_PRIORITY", "groq,gemini,ollama")
             self.admin_secret: str = os.getenv("ADMIN_SECRET", "modelmux-admin-secret-dev")
             self.redis_url: str = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+            self.database_url: str = os.getenv("DATABASE_URL", "sqlite:///./modelmux.db")
 
         @property
         def priority_list(self) -> list[str]:
