@@ -21,7 +21,7 @@ import sys
 import httpx
 
 
-def run_smoke_test(base_url: str, api_key: str, timeout: float = 10.0) -> None:
+def run_smoke_test(base_url: str, api_key: str, timeout: float = 10.0, require_redis: bool = False) -> None:
     """Execute smoke assertions against a live ModelMux base URL."""
     url = base_url.rstrip("/")
     with httpx.Client(base_url=url, timeout=timeout) as client:
@@ -29,8 +29,12 @@ def run_smoke_test(base_url: str, api_key: str, timeout: float = 10.0) -> None:
         health_resp = client.get("/health")
         assert health_resp.status_code == 200, f"GET /health failed: {health_resp.status_code} {health_resp.text}"
         health_body = health_resp.json()
-        assert health_body.get("status") in {"ok", "degraded"}, f"Unexpected /health status: {health_body}"
-        assert health_body.get("redis") in {"up", "down"}, f"Unexpected /health redis field: {health_body}"
+        if require_redis:
+            assert health_body.get("status") == "ok", f"Expected healthy status='ok': {health_body}"
+            assert health_body.get("redis") == "up", f"Expected redis='up': {health_body}"
+        else:
+            assert health_body.get("status") in {"ok", "degraded"}, f"Unexpected /health status: {health_body}"
+            assert health_body.get("redis") in {"up", "down"}, f"Unexpected /health redis field: {health_body}"
         print(f"[smoke] PASS GET /health -> 200 (status={health_body['status']}, redis={health_body['redis']})")
 
         # 2. Unauthenticated request must be rejected
@@ -68,10 +72,40 @@ def run_smoke_test(base_url: str, api_key: str, timeout: float = 10.0) -> None:
             f"remaining={chat_resp.headers.get('X-RateLimit-Remaining')})"
         )
 
+        # 4. When Redis is required, verify exact-match response caching (miss -> hit)
+        if require_redis:
+            cache_payload = {
+                "messages": [{"role": "user", "content": "ModelMux CI cache smoke check"}],
+                "temperature": 0.0,
+                "max_tokens": 32,
+            }
+            auth_headers = {"Authorization": f"Bearer {api_key}"}
+            miss_resp = client.post(
+                "/v1/chat",
+                headers={**auth_headers, "X-Request-Id": "ci_smoke_cache_miss"},
+                json=cache_payload,
+            )
+            assert miss_resp.status_code == 200, f"Cache miss call failed: {miss_resp.status_code} {miss_resp.text}"
+            assert miss_resp.json().get("cache_hit") is False, "Expected cache_hit=False on first temp=0 call"
+
+            hit_resp = client.post(
+                "/v1/chat",
+                headers={**auth_headers, "X-Request-Id": "ci_smoke_cache_hit"},
+                json=cache_payload,
+            )
+            assert hit_resp.status_code == 200, f"Cache hit call failed: {hit_resp.status_code} {hit_resp.text}"
+            assert hit_resp.json().get("cache_hit") is True, "Expected cache_hit=True on second temp=0 call"
+            print("[smoke] PASS Redis cache round-trip (miss -> hit)")
+
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run ModelMux API smoke checks")
     parser.add_argument("--base-url", default="http://127.0.0.1:8000", help="Running ModelMux base URL")
+    parser.add_argument(
+        "--require-redis",
+        action="store_true",
+        help="Require /health redis='up' and verify a live Redis cache miss -> hit round-trip",
+    )
     args = parser.parse_args()
 
     api_key = os.getenv("MODELMUX_API_KEY", "").strip()
@@ -79,7 +113,7 @@ def main() -> None:
         print("[smoke] ERROR: MODELMUX_API_KEY environment variable is required.", file=sys.stderr)
         sys.exit(1)
 
-    run_smoke_test(base_url=args.base_url, api_key=api_key)
+    run_smoke_test(base_url=args.base_url, api_key=api_key, require_redis=args.require_redis)
 
 
 if __name__ == "__main__":

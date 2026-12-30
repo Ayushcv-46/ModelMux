@@ -1,5 +1,7 @@
 # ModelMux
 
+[![CI](https://github.com/Ayushcv-46/ModelMux/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Ayushcv-46/ModelMux/actions/workflows/ci.yml)
+
 An async, multi-provider LLM gateway (Mock, Ollama, Gemini, Groq) built with FastAPI, SQLAlchemy, Redis, PostgreSQL, and Chart.js.
 
 ## Quickstart (Mock-Only — No External API Keys Needed)
