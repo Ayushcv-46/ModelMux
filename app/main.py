@@ -353,17 +353,25 @@ async def chat(
     """
     cfg = load_yaml_config()
 
+    # Snapshot API key metadata and release the auth DB connection BEFORE awaiting
+    # Redis or upstream LLM providers (Day 56: prevents QueuePool exhaustion/deadlock).
+    is_api_key_record = isinstance(api_key, ApiKey)
+    api_key_id = api_key.id if is_api_key_record else None
+    tenant_id = (api_key.tenant_id or api_key.name) if is_api_key_record else "default"
+    limit_per_min = float(max(1, api_key.rate_limit)) if is_api_key_record else None
+    if db is not None and hasattr(db, "close"):
+        db.close()
+
     # Per-key rate limit check (runs immediately after Auth)
-    if isinstance(api_key, ApiKey):
+    if is_api_key_record and limit_per_min is not None:
         if limiter is None:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="Rate limiting service unavailable.",
             )
-        limit_per_min = float(max(1, api_key.rate_limit))
         try:
             allowed, retry_after = await limiter.check(
-                key_id=api_key.id,
+                key_id=api_key_id,
                 capacity=limit_per_min,
                 refill_rate=limit_per_min / 60.0,
             )
@@ -380,7 +388,7 @@ async def chat(
                 ) from exc
         else:
             if not allowed:
-                db.query(ApiKey).filter(ApiKey.id == api_key.id).update(
+                db.query(ApiKey).filter(ApiKey.id == api_key_id).update(
                     {ApiKey.throttled_count: ApiKey.throttled_count + 1}
                 )
                 db.commit()
@@ -402,8 +410,6 @@ async def chat(
         if req and hasattr(req, "headers") and req.headers.get("x-request-id")
         else f"req_{uuid.uuid4().hex[:12]}"
     )
-    tenant_id = (api_key.tenant_id or api_key.name) if isinstance(api_key, ApiKey) else "default"
-    api_key_id = api_key.id if isinstance(api_key, ApiKey) else None
 
     # Step 1: Check Redis cache before routing (only when safe: temp <= 0 or force_cache)
     cacheable = cache is not None and ResponseCache.is_cacheable(request, enabled=cache.enabled)

@@ -124,11 +124,15 @@ async def get_current_api_key(
     """
     FastAPI security dependency to authenticate requests via API Key.
 
+    Contains no awaits between query and close, so the DB connection is returned
+    immediately before FastAPI yields to downstream handlers — preventing idle-in-
+    transaction connections from piling up across async provider waits (Day 56).
+
     Raises:
         HTTPException(401): If key is missing or unknown.
         HTTPException(403): If key exists in database but has been revoked (active=False).
     Returns:
-        ApiKey: Authenticated active API key database record.
+        ApiKey: Detached authenticated active API key database record.
     """
     plain_key = extract_api_key(authorization=authorization, x_api_key=x_api_key)
     if not plain_key:
@@ -139,22 +143,28 @@ async def get_current_api_key(
         )
 
     incoming_hash = hash_api_key(plain_key)
-    record = db.query(ApiKey).filter(ApiKey.key_hash == incoming_hash).first()
+    try:
+        record = db.query(ApiKey).filter(ApiKey.key_hash == incoming_hash).first()
 
-    if record is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid API key.",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+        if record is None:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid API key.",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
 
-    if not record.active:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="API key has been revoked.",
-        )
+        if not record.active:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="API key has been revoked.",
+            )
 
-    return record
+        # Materialize columns before detaching so callers never hit DetachedInstanceError
+        _ = (record.id, record.name, record.tenant_id, record.rate_limit, record.active)
+        db.expunge(record)
+        return record
+    finally:
+        db.close()
 
 
 async def get_optional_api_key(

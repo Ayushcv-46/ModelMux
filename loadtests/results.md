@@ -101,4 +101,73 @@ docker compose up -d --force-recreate app
 ## 7. Limitations
 - Single Uvicorn worker on the same laptop running Locust, Docker Desktop, PostgreSQL, and Redis.
 - Mock provider latency is uniformly distributed (`200–1000 ms`), so healthy `p50`/`p95` reflect simulated delay until concurrency hits the DB pool bottleneck.
-- Formal `40`-user and repeated multi-run `25`-user statistics were not captured; Day 56 should capture exact **Statistics** / CSV exports for every concurrency step before and after the fix.
+- Formal `40`-user and repeated multi-run `25`-user statistics were not captured; Day 56 below compares equal-load runs (`50`, `100`, `200` users) cleanly after the fix.
+
+---
+
+## 8. Day 56 — Fix the Bottleneck (Before vs. After)
+
+### Single Root-Cause Fix
+Released SQLAlchemy's checked-out PostgreSQL connection **before** yielding to the asyncio event loop or awaiting Redis/LLM providers — **without** raising `pool_size` (`QueuePool` stayed at default `size=5, max_overflow=10`):
+1. **[app/auth.py](../app/auth.py)** (`get_current_api_key`): materialized loaded `ApiKey` columns, called `db.expunge(record)`, and closed the auth session in `finally: db.close()`. Kept as `async def` with no `await` between query and close so it executes atomically (zero `idle in transaction` buildup, and avoids SQLite `StaticPool` multi-thread access violations in unit tests).
+2. **[app/main.py](../app/main.py)** (`chat`): snapshotted `api_key_id`, `tenant_id`, and `limit_per_min`, and closed `db` before `await limiter.check(...)` / `await cache.get(...)` / `await execute_fallback_chain(...)`.
+
+### Intermediate Finding Caught by Profiling (`pg_stat_activity`)
+When `db.close()` was only in `chat()` (first iteration), `50` users passed (`661` reqs, `0%` fails, `21.94 RPS`), **but `100` users still stalled**. Running `pg_stat_activity` mid-run caught the exact cause:
+```text
+ active              | 1
+ idle in transaction | 15
+```
+`get_current_api_key` was still leaving its connection open when FastAPI yielded back to the event loop between dependency resolution and `chat()`. Moving `db.expunge(record)` + `db.close()` inside `get_current_api_key` eliminated all `idle in transaction` connections.
+
+*(Also caught by pytest before deploying: changing `get_current_api_key` from `async def` to `def` caused a SQLite `StaticPool` Windows access violation under `test_rate_limit_concurrency.py` when 200 worker threads hit one shared SQLite connection. Keeping `async def` with no `await` passed all 276 tests.)*
+
+### Results Separated by Implementation Stage (Not All Runs Are Directly Comparable)
+
+#### A. Original Unfixed Implementation (Day 55 Baseline)
+*Captured from Locust Web UI (not identical 30s headless runs).*
+
+| Users | Spawn Rate | Run Mode | Completed Reqs | Outcome |
+|---:|---:|---|---:|---|
+| 10 | 2 /s | Web UI **Statistics** | 136 | Healthy: `0 (0.00%)` fails, `4.6 RPS`, p50 `640 ms`, p95 `1000 ms`, p99 `1000 ms` |
+| 25 | 5 /s | Web UI **Charts** | —* | Healthy: `0 (0.00%)` fails, `11.9 RPS`, p50 `~620–640 ms`, p95 `~990–1000 ms` |
+| 50 | 10 /s | Web UI (manual stop) | 0 | Deadlocked: `QueuePool` 30s `TimeoutError`; `/health` timed out (`unhealthy`) |
+
+*\*Exact total count, average, p99, and min/max were not captured on the Charts tab. No unfixed `100`- or `200`-user run was executed.*
+
+#### B. Intermediate Implementation (v1 — `db.close()` in `chat()` Only)
+*Headless 30s runs against Docker Compose PostgreSQL `16.16` + Redis `7.4.12`.*
+
+| Users | Spawn Rate | Duration | Completed Reqs | Failures | RPS | Avg (ms) | p50 (ms) | p95 (ms) | p99 (ms) | `/health` |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| 50 | 10 /s | 30s | 661 | 0 (0.00%) | 21.94 | 671 | 660 | 1100 | 1300 | `ok` |
+| 100 | 20 /s | 30s | 0 | Stalled* | 0.00 | — | — | — | — | Timed out |
+
+*\*A separate 20s `100`-user diagnostic probe captured `pg_stat_activity`: `active = 1`, `idle in transaction = 15`, confirming `get_current_api_key` still left connections open when FastAPI yielded between dependency resolution and `chat()`.*
+
+#### C. Final Implementation (v3 — `db.expunge` + `db.close()` in `get_current_api_key` and `chat()`)
+*Headless 30s runs against Docker Compose PostgreSQL `16.16` + Redis `7.4.12`. Connection pool size remained unchanged (`pool_size=5, max_overflow=10`).*
+
+| Users | Spawn Rate | Duration | Completed Reqs | Failures | RPS | Avg (ms) | p50 (ms) | p95 (ms) | p99 (ms) | `/health` |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| 50 | 10 /s | 30s | 649 | 0 (0.00%) | 21.70 | 676 | 680 | 1000 | 1200 | `ok` |
+| 100 | 20 /s | 30s | 1,241 | 0 (0.00%) | 41.20 | 804 | 790 | 1200 | 1500 | `ok` |
+| 200 | 40 /s | 30s | 1,370 | 0 (0.00%) | 45.35 | 2530 | 2600 | 3100 | 3300 | `ok` |
+
+- **Direct apples-to-apples comparison:** Intermediate v1 vs. Final v3 at **`50` users (`10/s`, `30s`)** and **`100` users (`20/s`, `30s`)** use identical headless workloads, ramp rates, and durations. Original unfixed `50`-user deadlock was observed in the Web UI (qualitatively confirmed by the automated regression test below).
+- **`QueuePool`/`TimeoutError` log lines across Final v3 (`50` + `100` + `200` users):** **`0`**
+- **`pg_stat_activity` after Final v3 `200`-user run:** `active = 1`, `idle = 5`, **`idle in transaction = 0`**
+
+### Why the Bottleneck Changed (at `200` Users)
+At `200` users, throughput plateaued cleanly at **`45.35 RPS`** (no deadlock, `0%` errors) while `p50` climbed from **`790 ms` → `2600 ms`**. The bottleneck moved from **DB connection-pool deadlock** (`15`-conn cap held across `await`) to **single-worker event-loop saturation** from synchronous per-request PostgreSQL `INSERT` log commits (`~22 ms` per request ≈ `45 RPS` ceiling). Future scaling options: batch/background log writes or multiple Uvicorn workers.
+
+### Automated PostgreSQL Concurrency Regression Test
+Added [tests/test_pg_concurrency.py](../tests/test_pg_concurrency.py) (`40` concurrent authenticated `POST /v1/chat` requests, `0.25s` slow Mock provider, constrained `QueuePool(pool_size=5, max_overflow=10, pool_timeout=5.0)`, isolated temporary PostgreSQL database created and dropped by the test):
+- **Against original unfixed `HEAD`:** **Deadlocked** inside `app/auth.py` `get_current_api_key` → `sqlalchemy/pool/impl.py` `_do_get()` (`faulthandler` timeout at `15s`, zero recovery).
+- **Against final fixed implementation:** **`1 passed in 3.51s`** — all `40` requests returned HTTP `200` (`provider="mock"`, `cache_hit=false`), `40` `RequestLog` rows persisted with matching `request_id`s, `pg_engine.pool.checkedout() == 0`, and `idle in transaction == 0`.
+
+### Verification
+- `.\venv\Scripts\python.exe -m pytest -q` (with `TEST_DATABASE_URL` set against live Compose PostgreSQL) → **`278 passed, 1 warning in 23.63s`**
+- `.\venv\Scripts\python.exe -m pytest -q` (default, no `TEST_DATABASE_URL`) → **`276 passed, 2 skipped, 1 warning in 20.44s`**
+- Rebuilt container healthy (`MOCK_FAILURE_RATE=0.0`, `/health` → `{"status":"ok","redis":"up"}`)
+
