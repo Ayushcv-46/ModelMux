@@ -16,3 +16,7 @@ def test_health_returns_status_and_redis_fields():
     assert "status" in data
     assert "redis" in data
     assert data["redis"] in ("up", "down")
+
+def test_intentional_ci_failure():
+    assert False
+
