@@ -14,6 +14,8 @@
 
 *Live view of `http://127.0.0.1:8080/dashboard` showing `9,001` recorded Mock requests, `184` real outage errors, `10` Redis cache hits (`0.1%`, `$0.00` billed), hourly request volume, and provider p50/p95 latency (zero secrets or error banners exposed; `Admin Secret` is masked).*
 
+> **2-Minute Demo Video:** Follow the reproducible script in [docs/demo_and_resume.md](docs/demo_and_resume.md) and paste your recorded Loom/YouTube link here.
+
 ---
 
 ## Quickstart (Mock-Only — No External API Keys Needed)
@@ -207,6 +209,7 @@ docker stop modelmux; docker rm modelmux
 | `GEMINI_API_KEY` / `GROQ_API_KEY` / `OLLAMA_BASE_URL` | *(blank)* / *(blank)* / `http://localhost:11434` | Optional live provider credentials |
 
 ## Documentation Map
+- [docs/demo_and_resume.md](docs/demo_and_resume.md) — 2-minute live demo script, verified resume bullets, and interview Q&A (Day 60)
 - [docs/examples.md](docs/examples.md) — ready-to-run `curl` calls for auth, chat, caching, throttling, history, and stats
 - [docs/decisions.md](docs/decisions.md) — ADR-001 on independent Redis `fail_open` / `fail_closed` policies
 - [docs/security_checklist.md](docs/security_checklist.md) — Day 50 tenant isolation, payload caps, and error sanitization audit
