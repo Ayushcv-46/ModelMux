@@ -14,9 +14,7 @@ jobs:
     runs-on: ubuntu-latest
 
     env:
-      CONFIG_PATH: config.mock.yaml
       DATABASE_URL: sqlite:///./ci_test.db
-      ADMIN_SECRET: ci-test-admin-secret
 
     steps:
       - name: Check out repository
