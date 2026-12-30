@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Annotated
 import logging
 import math
+import os
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -191,11 +192,12 @@ def get_router(
     Instantiate providers and return Router configured with the strategy
     specified in config.yaml (PriorityStrategy, RoundRobinStrategy, or ExplicitStrategy).
     """
+    mock_failure_rate = float(os.getenv("MOCK_FAILURE_RATE", "0.0"))
     providers: dict[str, BaseProvider] = {
         "groq": GroqProvider(client=client),
         "gemini": GeminiProvider(client=client),
         "ollama": OllamaProvider(client=client),
-        "mock": MockProvider(),
+        "mock": MockProvider(failure_rate=mock_failure_rate),
     }
 
     cfg = load_yaml_config()

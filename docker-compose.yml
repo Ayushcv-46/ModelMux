@@ -11,6 +11,7 @@ services:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-modelmux}:${POSTGRES_PASSWORD:-modelmux_dev_password}@postgres:5432/${POSTGRES_DB:-modelmux}
       REDIS_URL: redis://redis:6379/0
       CONFIG_PATH: ${CONFIG_PATH:-config.mock.yaml}
+      MOCK_FAILURE_RATE: ${MOCK_FAILURE_RATE:-0.0}
       ADMIN_SECRET: ${ADMIN_SECRET:-modelmux-admin-secret-dev}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GROQ_API_KEY: ${GROQ_API_KEY:-}
