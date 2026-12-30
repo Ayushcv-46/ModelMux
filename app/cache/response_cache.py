@@ -153,6 +153,8 @@ class ResponseCache:
         payload = json.dumps(
             {
                 "text": response.text,
+                "finish_reason": response.finish_reason,
+                "reported_model": response.reported_model,
                 "provider": response.provider,
                 "model": response.model,
                 "tokens_in": response.tokens_in,

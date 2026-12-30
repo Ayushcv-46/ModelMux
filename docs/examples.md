@@ -21,6 +21,48 @@ $ADMIN_SECRET = "<YOUR_ADMIN_SECRET>"
 
 ---
 
+## OpenAI-compatible text chat
+
+With the Mock quickstart running and the ModelMux tenant key set above, send a non-streaming completion from PowerShell.
+
+```powershell
+$body = @{
+    model = "mock-1"
+    messages = @(@{ role = "user"; content = "Hello ModelMux" })
+    temperature = 0
+    max_completion_tokens = 32
+} | ConvertTo-Json -Depth 5
+$reply = Invoke-RestMethod -Method Post -Uri "$BASE_URL/v1/chat/completions" `
+    -Headers @{ Authorization = "Bearer $MODELMUX_KEY" } -ContentType "application/json" -Body $body
+$reply | ConvertTo-Json -Depth 6
+```
+
+Each response has a fresh `chatcmpl-…` ID, `object: "chat.completion"`, a Unix timestamp in seconds, and the model reported by the successful adapter. With this prompt Mock returns `choices[0].message.content` equal to `This is a mock response.` and usage of 2 prompt tokens, 5 completion tokens and 7 total. Hosted adapters use their available token counters, with missing counts defaulting to zero.
+
+For a standalone LangChain client, install `langchain-openai` in the client environment and set `MODELMUX_API_KEY` to a ModelMux tenant key.
+
+```python
+import os
+from langchain_openai import ChatOpenAI
+
+chat = ChatOpenAI(
+    base_url="http://127.0.0.1:8080/v1",
+    api_key=os.environ["MODELMUX_API_KEY"],
+    model="mock-1",
+    temperature=0,
+    max_tokens=32,
+    streaming=False,
+    use_responses_api=False,
+)
+print(chat.invoke("Hello ModelMux").content)
+```
+
+Use string content for every message. Request one choice (`n=1` or omit it). Supply at most one of `max_tokens` and `max_completion_tokens`. For Phase 2, remove `top_p` from the agent's client settings. Sending it, even as 1, produces HTTP 422. Tool binding, JSON-schema output, streaming and the Responses API are outside this endpoint's scope.
+
+`finish_reason` is `stop` for Mock's completed canned reply. The real adapters map recognized provider reasons to `stop`, `length` (token limit), or `content_filter` (recognized filtering outcomes). An absent or unmapped reason, including on an older cache entry, is returned as JSON `null`. The gateway never infers truncation from token counts. If the upstream omits its model identifier, ModelMux uses the successful adapter's model name.
+
+Errors have an `error` object with `message`, `type`, `param` and `code`. Check the HTTP status and, for local rate limits, the `Retry-After` and `X-RateLimit-Remaining` headers. If every upstream attempt fails, the gateway returns 503.
+
 ## 1. Health Check
 ```bash
 curl -s http://127.0.0.1:8080/health

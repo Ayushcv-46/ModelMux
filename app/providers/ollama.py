@@ -97,7 +97,9 @@ class OllamaProvider(BaseProvider):
         tokens_out = data.get("eval_count", 0) or 0
         model_used = data.get("model", request.model or self.default_model)
 
+        reason = data.get("done_reason")
         return ChatResponse(
+            finish_reason=reason if reason in ("stop", "length") else None,
             text=text,
             provider=self.name,
             model=model_used,

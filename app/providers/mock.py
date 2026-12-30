@@ -58,6 +58,8 @@ class MockProvider(BaseProvider):
 
         return ChatResponse(
             text=self.reply,
+            finish_reason="stop",
+            reported_model=self.default_model,
             provider=self.name,
             model=request.model or self.default_model,
             tokens_in=tokens_in,

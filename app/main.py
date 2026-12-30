@@ -11,7 +11,7 @@ from typing import Annotated
 
 import httpx
 import redis.asyncio as aioredis
-from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, status
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, Response, status
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
@@ -30,6 +30,7 @@ from app.cache import CacheUnavailableError, ResponseCache, build_cache_key
 from app.config import load_yaml_config, settings
 from app.db import ApiKey, RequestLog, get_db, init_db
 from app.errors import ProviderError
+from app.openai_compat import ChatCompletion, CompletionError, CompletionRequest, CompletionRoute
 from app.providers.base import BaseProvider
 from app.providers.gemini import GeminiProvider
 from app.providers.groq import GroqProvider
@@ -345,6 +346,44 @@ async def chat(
     router: Router = Depends(get_router),
     db: Session = Depends(get_db),
 ) -> ChatResponse:
+    return await process_chat(request, response_obj, req, api_key, limiter, cache, provider, router, db)
+
+
+completion_router = APIRouter(
+    route_class=CompletionRoute,
+    responses={code: {"model": CompletionError} for code in (400, 401, 403, 422, 429, 500, 502, 503, 504)},
+)
+
+
+@completion_router.post("/v1/chat/completions", response_model=ChatCompletion)
+async def chat_completions(
+    request: CompletionRequest,
+    response_obj: Response,
+    req: Request,
+    api_key: ApiKey = Depends(get_current_api_key),
+    limiter: RateLimiter | InMemoryRateLimiter | None = Depends(get_rate_limiter),
+    cache: ResponseCache | None = Depends(get_response_cache),
+    router: Router = Depends(get_router),
+    db: Session = Depends(get_db),
+) -> ChatCompletion:
+    result = await process_chat(request.to_chat_request(), response_obj, req, api_key, limiter, cache, None, router, db)
+    return ChatCompletion.from_chat(result)
+
+
+app.include_router(completion_router)
+
+
+async def process_chat(
+    request: ChatRequest,
+    response_obj: Response,
+    req: Request | None,
+    api_key: ApiKey,
+    limiter: RateLimiter | InMemoryRateLimiter | None,
+    cache: ResponseCache | None,
+    provider: BaseProvider | None,
+    router: Router,
+    db: Session,
+) -> ChatResponse:
     """
     Accept a ChatRequest, enforce per-key rate limiting, check exact-match response
     cache before routing, forward cache misses to the active provider selected by the
@@ -454,7 +493,7 @@ async def chat(
         else "Direct"
     )
 
-    if get_provider in app.dependency_overrides:
+    if provider is not None and get_provider in app.dependency_overrides:
         candidate_providers = [provider]
     elif router:
         candidate_providers = router.get_providers(request=request)

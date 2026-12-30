@@ -30,7 +30,13 @@ class ChatRequest(BaseModel):
         return self
 
 
+FinishReason = Literal["stop", "length", "content_filter"]
+
+
 class ChatResponse(BaseModel):
+    # Internal provider metadata survives cache hits without changing the native response or pricing key.
+    reported_model: str | None = Field(default=None, exclude=True)
+    finish_reason: FinishReason | None = Field(default=None, exclude=True)
     text: str
     provider: str
     model: str

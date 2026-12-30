@@ -143,10 +143,22 @@ class GeminiProvider(BaseProvider):
         tokens_in = usage.get("promptTokenCount", 0) or 0
         tokens_out = usage.get("candidatesTokenCount", 0) or 0
 
+        reason = candidates[0].get("finishReason") if candidates else None
+        finish_reasons = {
+            "STOP": "stop",
+            "MAX_TOKENS": "length",
+            "SAFETY": "content_filter",
+            "BLOCKLIST": "content_filter",
+            "PROHIBITED_CONTENT": "content_filter",
+            "SPII": "content_filter",
+            "RECITATION": "content_filter",
+        }
         return ChatResponse(
+            finish_reason=finish_reasons.get(reason),
             text=text,
             provider=self.name,
             model=model_name,
+            reported_model=data.get("modelVersion"),
             tokens_in=tokens_in,
             tokens_out=tokens_out,
             latency_ms=latency_ms,
