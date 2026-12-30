@@ -15,7 +15,6 @@ from app.main import app, get_provider
 from app.providers.mock import MockProvider
 from app.schemas import ChatResponse
 
-
 # ---------------------------------------------------------------------------
 # Constants
 # ---------------------------------------------------------------------------

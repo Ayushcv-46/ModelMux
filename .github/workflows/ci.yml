@@ -1,0 +1,73 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint-test-smoke:
+    name: Lint, Test & API Smoke Check
+    runs-on: ubuntu-latest
+
+    env:
+      CONFIG_PATH: config.mock.yaml
+      DATABASE_URL: sqlite:///./ci_test.db
+      ADMIN_SECRET: ci-test-admin-secret
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: "pip"
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: Install production and dev dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Ruff lint check
+        run: ruff check .
+
+      - name: Ruff format check
+        run: ruff format --check .
+
+      - name: Run pytest suite
+        run: pytest -v -rs
+
+      - name: Run API smoke test (Mock provider)
+        run: |
+          set -euo pipefail
+          export DATABASE_URL="sqlite:///./ci_smoke.db"
+          export CONFIG_PATH="config.mock.yaml"
+
+          SEED_OUT="$(python scripts/seed_demo.py --name ci-smoke-key --tenant ci-smoke --rate-limit 100)"
+          KEY="$(printf '%s\n' "$SEED_OUT" | grep -Eo 'mm_[A-Za-z0-9_-]+' | head -n 1)"
+          if [ -z "$KEY" ]; then
+            echo "Failed to extract seeded smoke API key" >&2
+            exit 1
+          fi
+          export MODELMUX_API_KEY="$KEY"
+
+          uvicorn app.main:app --host 127.0.0.1 --port 8000 --log-level warning &
+          UVICORN_PID=$!
+          trap 'kill "$UVICORN_PID" 2>/dev/null || true; rm -f ci_smoke.db ci_test.db' EXIT
+
+          for _ in $(seq 1 30); do
+            if python -c "import urllib.request; r = urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2); assert r.status == 200" 2>/dev/null; then
+              break
+            fi
+            sleep 0.5
+          done
+
+          python scripts/smoke_test.py --base-url http://127.0.0.1:8000

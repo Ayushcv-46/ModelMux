@@ -18,8 +18,8 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from app.auth import create_api_key, hash_api_key
-from app.db import ApiKey, Base, RequestLog, get_db, init_db
+from app.auth import create_api_key
+from app.db import Base, RequestLog, get_db, init_db
 from app.main import app, get_provider
 from app.providers.mock import MockProvider
 
@@ -57,6 +57,7 @@ def auth_test_db():
 # ---------------------------------------------------------------------------
 # Core Auth Dependency Tests (401 vs 403)
 # ---------------------------------------------------------------------------
+
 
 def test_chat_missing_api_key_returns_401(auth_test_db):
     """Calling /chat with no Authorization header must return HTTP 401."""
@@ -123,6 +124,7 @@ def test_chat_valid_api_key_returns_200_and_logs_tenant(auth_test_db):
 # ---------------------------------------------------------------------------
 # Admin Routes Tests (ADMIN_SECRET)
 # ---------------------------------------------------------------------------
+
 
 def test_admin_create_key_success(auth_test_db):
     """Admin can create a key by providing the valid ADMIN_SECRET."""
@@ -196,6 +198,7 @@ def test_admin_revoke_key_flow(auth_test_db):
 # Tenant Scoping Tests (Engineering Refinement)
 # ---------------------------------------------------------------------------
 
+
 def test_tenant_scoping_request_history(auth_test_db):
     """
     Engineering Refinement:
@@ -208,11 +211,17 @@ def test_tenant_scoping_request_history(auth_test_db):
     client = TestClient(app)
 
     # 1. Tenant A makes 2 requests
-    client.post("/chat", headers={"Authorization": f"Bearer {key_a}"}, json={"messages": [{"role": "user", "content": "A1"}]})
-    client.post("/chat", headers={"Authorization": f"Bearer {key_a}"}, json={"messages": [{"role": "user", "content": "A2"}]})
+    client.post(
+        "/chat", headers={"Authorization": f"Bearer {key_a}"}, json={"messages": [{"role": "user", "content": "A1"}]}
+    )
+    client.post(
+        "/chat", headers={"Authorization": f"Bearer {key_a}"}, json={"messages": [{"role": "user", "content": "A2"}]}
+    )
 
     # 2. Tenant B makes 1 request
-    client.post("/chat", headers={"Authorization": f"Bearer {key_b}"}, json={"messages": [{"role": "user", "content": "B1"}]})
+    client.post(
+        "/chat", headers={"Authorization": f"Bearer {key_b}"}, json={"messages": [{"role": "user", "content": "B1"}]}
+    )
 
     # 3. Tenant A queries /v1/requests
     res_a = client.get("/v1/requests", headers={"Authorization": f"Bearer {key_a}"})

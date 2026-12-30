@@ -10,7 +10,7 @@ Verifies:
 5. Dashboard HTML/CSS includes breaker badges, fallback events table, and 10s refresh integration.
 """
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -163,7 +163,7 @@ def test_fallback_events_distinguish_retries_limit_20_sanitize_and_isolate(break
     - Tenant isolation: tenant-a sees only tenant-a; tenant-b sees only tenant-b; admin sees global.
     """
     session, key_a, key_b, _ = breakers_db
-    base = datetime(2026, 12, 26, 12, 0, 0, tzinfo=timezone.utc)
+    base = datetime(2026, 12, 26, 12, 0, 0, tzinfo=UTC)
 
     # Retry-only request on tenant-a -> MUST NOT appear in fallback_events
     session.add(

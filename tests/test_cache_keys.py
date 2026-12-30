@@ -52,7 +52,9 @@ def test_sorted_keys_and_type_normalization():
     assert s1 == s2
     parsed = json.loads(s1)
     assert list(parsed.keys()) == sorted(parsed.keys())
-    assert build_cache_key(req_int, tenant_id="t1", provider="GROQ") == hashlib.sha256(s1.encode("utf-8")).hexdigest().join(["cache:chat:", ""])
+    assert build_cache_key(req_int, tenant_id="t1", provider="GROQ") == hashlib.sha256(
+        s1.encode("utf-8")
+    ).hexdigest().join(["cache:chat:", ""])
 
 
 def test_small_changes_produce_different_keys():

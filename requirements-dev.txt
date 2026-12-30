@@ -1,2 +1,3 @@
-# Development & load-testing dependencies (kept out of production requirements.txt)
+# Development, linting & load-testing dependencies (kept out of production requirements.txt)
 locust==2.49.0
+ruff==0.17.8

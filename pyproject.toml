@@ -1,0 +1,14 @@
+[tool.ruff]
+target-version = "py313"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP"]
+ignore = ["E501"]
+
+[tool.ruff.lint.per-file-ignores]
+# Standalone CLI scripts prepend the repository root to sys.path before app imports
+"scripts/*.py" = ["E402"]
+
+[tool.ruff.format]
+line-ending = "auto"

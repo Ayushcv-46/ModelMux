@@ -9,7 +9,7 @@ Verifies:
 5. Scopes summary metrics to the authenticated tenant when an API key is provided.
 """
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -44,7 +44,7 @@ def summary_db():
 
     app.dependency_overrides[get_db] = override_get_db
 
-    base = datetime(2026, 12, 24, 12, 0, 0, tzinfo=timezone.utc)
+    base = datetime(2026, 12, 24, 12, 0, 0, tzinfo=UTC)
     # 5 rows total:
     # - tenant-a (3 rows): 1 miss ($0.002), 1 cache hit ($0.0), 1 error ($0.0)
     # - tenant-b (2 rows): 1 miss ($0.003), 1 cache hit ($0.0)

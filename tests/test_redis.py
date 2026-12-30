@@ -17,6 +17,7 @@ from app.main import app, get_redis, lifespan
 
 class MockRedisHealthy:
     """Simulates a healthy, connected Redis server."""
+
     async def ping(self) -> bool:
         return True
 
@@ -26,6 +27,7 @@ class MockRedisHealthy:
 
 class MockRedisFailing:
     """Simulates a Redis server that dropped connection."""
+
     async def ping(self):
         raise ConnectionError("Connection refused by Redis")
 
@@ -78,6 +80,7 @@ def test_get_redis_dependency():
     original = getattr(app.state, "redis", None)
     app.state.redis = mock_redis
     try:
+
         class DummyRequest:
             app = type("App", (), {"state": app.state})()
 

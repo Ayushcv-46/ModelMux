@@ -10,7 +10,8 @@ Validates:
 6. Request ID and routing decision persistence.
 """
 
-from datetime import datetime, timezone
+from datetime import datetime
+
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
@@ -117,6 +118,7 @@ def db_session() -> Session:
 # Filter Tests
 # ---------------------------------------------------------------------------
 
+
 def test_get_all_requests_newest_first(db_session):
     """Calling get_requests with no filter returns all records in descending ID order."""
     results = get_requests(db=db_session)
@@ -166,6 +168,7 @@ def test_nonexistent_filter_returns_empty_list(db_session):
 # ---------------------------------------------------------------------------
 # Pagination Tests
 # ---------------------------------------------------------------------------
+
 
 def test_pagination_limit(db_session):
     """Limit restricts the number of rows returned."""

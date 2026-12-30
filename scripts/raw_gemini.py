@@ -8,12 +8,11 @@ import time
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 import httpx
+
 from app.config import settings
 
 GEMINI_MODEL = "gemini-3.5-flash-lite"
-GEMINI_URL = (
-    f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent"
-)
+GEMINI_URL = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent"
 
 
 async def main():
@@ -92,7 +91,7 @@ async def main():
 
     print("\n--- Parsed Fields (Mapping to ModelMux ChatResponse) ---")
     print(f"Text       : {generated_text.strip()}")
-    print(f"Provider   : gemini")
+    print("Provider   : gemini")
     print(f"Model      : {GEMINI_MODEL}")
     print(f"Tokens In  : {tokens_in}")
     print(f"Tokens Out : {tokens_out}")

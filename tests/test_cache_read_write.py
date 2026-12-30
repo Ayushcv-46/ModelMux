@@ -25,7 +25,7 @@ from app.db import Base, RequestLog, get_db, init_db
 from app.main import app, get_provider, get_rate_limiter, get_response_cache, get_router
 from app.providers.mock import MockProvider
 from app.ratelimit import InMemoryRateLimiter
-from app.schemas import ChatRequest, ChatResponse, Message
+from app.schemas import ChatRequest, ChatResponse
 
 
 class FakeAsyncCacheRedis:
@@ -279,7 +279,6 @@ async def test_response_cache_skips_empty_text_and_respects_ttl():
     """ResponseCache refuses empty responses and expires entries after TTL."""
     fake_redis = FakeAsyncCacheRedis()
     cache = ResponseCache(redis_client=fake_redis, ttl_seconds=1, enabled=True)
-    req = ChatRequest(messages=[Message(role="user", content="hi")], temperature=0.0)
 
     empty_resp = ChatResponse(
         text="   ",

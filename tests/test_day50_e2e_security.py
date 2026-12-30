@@ -33,7 +33,7 @@ from app.reliability.fallback import execute_fallback_chain
 from app.reliability.sanitizer import sanitize_error_message
 from app.routing.router import Router
 from app.routing.strategy import PriorityStrategy
-from app.schemas import ChatRequest, ChatResponse, MAX_MESSAGES, MAX_MESSAGE_CHARS, MAX_TOTAL_CONTENT_CHARS, Message
+from app.schemas import MAX_MESSAGE_CHARS, MAX_MESSAGES, MAX_TOTAL_CONTENT_CHARS, ChatRequest, ChatResponse, Message
 from tests.test_cache_read_write import FakeAsyncCacheRedis
 from tests.test_redis_limiter import FakeAsyncRedis
 

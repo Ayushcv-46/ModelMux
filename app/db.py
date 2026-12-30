@@ -1,8 +1,9 @@
-from datetime import datetime, timezone
 import os
-from typing import Generator
+from collections.abc import Generator
+from datetime import UTC, datetime
+
 from sqlalchemy import JSON, Boolean, DateTime, Float, Integer, String, create_engine, inspect, text
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker, Session
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
 from app.config import settings
 
@@ -11,9 +12,9 @@ def normalize_database_url(raw_url: str) -> str:
     """Normalize postgres:// or postgresql:// URLs to use psycopg v3 driver."""
     url = (raw_url or "").strip()
     if url.startswith("postgres://"):
-        return "postgresql+psycopg://" + url[len("postgres://"):]
+        return "postgresql+psycopg://" + url[len("postgres://") :]
     if url.startswith("postgresql://"):
-        return "postgresql+psycopg://" + url[len("postgresql://"):]
+        return "postgresql+psycopg://" + url[len("postgresql://") :]
     return url
 
 
@@ -42,7 +43,7 @@ class RequestLog(Base):
     request_id: Mapped[str | None] = mapped_column(String(50), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
-        default=lambda: datetime.now(timezone.utc),
+        default=lambda: datetime.now(UTC),
         nullable=False,
         index=True,
     )
@@ -68,6 +69,7 @@ class ApiKey(Base):
     Stores ONLY the SHA-256 hash of the API key, never the plain key.
     Includes tenant identification and per-key rate limits.
     """
+
     __tablename__ = "api_keys"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True, autoincrement=True)
@@ -79,7 +81,7 @@ class ApiKey(Base):
     tenant_id: Mapped[str | None] = mapped_column(String(50), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
-        default=lambda: datetime.now(timezone.utc),
+        default=lambda: datetime.now(UTC),
         nullable=False,
         index=True,
     )
@@ -108,7 +110,9 @@ def init_db(target_engine=None) -> None:
             if "cost_usd" not in columns:
                 conn.execute(text("ALTER TABLE requests ADD COLUMN cost_usd FLOAT NOT NULL DEFAULT 0.0"))
             if "usage_source" not in columns:
-                conn.execute(text("ALTER TABLE requests ADD COLUMN usage_source VARCHAR(30) NOT NULL DEFAULT 'estimated'"))
+                conn.execute(
+                    text("ALTER TABLE requests ADD COLUMN usage_source VARCHAR(30) NOT NULL DEFAULT 'estimated'")
+                )
             if "api_key_id" not in columns:
                 conn.execute(text("ALTER TABLE requests ADD COLUMN api_key_id INTEGER"))
             conn.commit()
@@ -119,7 +123,7 @@ def init_db(target_engine=None) -> None:
             conn.commit()
 
 
-def get_db() -> Generator[Session, None, None]:
+def get_db() -> Generator[Session]:
     """FastAPI dependency for yielding database sessions."""
     db = SessionLocal()
     try:

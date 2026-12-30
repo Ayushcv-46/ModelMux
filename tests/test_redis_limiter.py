@@ -11,12 +11,12 @@ Verifies:
 """
 
 import asyncio
-from pathlib import Path
 import time
+from pathlib import Path
 
 import pytest
 
-from app.ratelimit import RateLimiter, TokenBucket
+from app.ratelimit import RateLimiter
 
 
 class FakeAsyncLuaScript:

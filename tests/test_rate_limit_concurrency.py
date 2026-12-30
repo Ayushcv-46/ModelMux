@@ -94,9 +94,7 @@ async def test_200_parallel_requests_at_limit_50_allows_exactly_50(concurrency_d
 
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-        responses = await asyncio.gather(
-            *(client.post("/v1/chat", headers=headers, json=payload) for _ in range(200))
-        )
+        responses = await asyncio.gather(*(client.post("/v1/chat", headers=headers, json=payload) for _ in range(200)))
 
     ok_responses = [r for r in responses if r.status_code == 200]
     throttled_responses = [r for r in responses if r.status_code == 429]
@@ -147,12 +145,10 @@ async def test_concurrent_two_keys_isolation_and_exact_limits(concurrency_db):
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         tasks_a = [
-            client.post("/v1/chat", headers={"Authorization": f"Bearer {key_a}"}, json=payload)
-            for _ in range(120)
+            client.post("/v1/chat", headers={"Authorization": f"Bearer {key_a}"}, json=payload) for _ in range(120)
         ]
         tasks_b = [
-            client.post("/v1/chat", headers={"Authorization": f"Bearer {key_b}"}, json=payload)
-            for _ in range(60)
+            client.post("/v1/chat", headers={"Authorization": f"Bearer {key_b}"}, json=payload) for _ in range(60)
         ]
         # Interleave tasks so both keys contend concurrently
         interleaved = [t for pair in zip(tasks_a, tasks_b) for t in pair] + tasks_a[len(tasks_b) :]

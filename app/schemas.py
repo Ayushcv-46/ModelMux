@@ -1,8 +1,7 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-
 
 MAX_MESSAGE_CHARS = 32_000
 MAX_MESSAGES = 100
@@ -74,6 +73,7 @@ class RequestLogResponse(BaseModel):
 # Admin API Schemas (Day 32)
 # ============================================================================
 
+
 class CreateApiKeyRequest(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     rate_limit: int = Field(default=60, ge=1)
@@ -105,6 +105,7 @@ class RevokeApiKeyResponse(BaseModel):
 # Stats Summary Schemas (Day 45)
 # ============================================================================
 
+
 class StatsTimeRangeParams(BaseModel):
     """Pydantic-validated `from` and `to` query parameters for stats endpoints."""
 
@@ -115,8 +116,8 @@ class StatsTimeRangeParams(BaseModel):
 
     @model_validator(mode="after")
     def validate_time_window(self) -> "StatsTimeRangeParams":
-        start = self.start_time.astimezone(timezone.utc) if self.start_time and self.start_time.tzinfo else self.start_time
-        end = self.end_time.astimezone(timezone.utc) if self.end_time and self.end_time.tzinfo else self.end_time
+        start = self.start_time.astimezone(UTC) if self.start_time and self.start_time.tzinfo else self.start_time
+        end = self.end_time.astimezone(UTC) if self.end_time and self.end_time.tzinfo else self.end_time
         if start is not None and end is not None and start > end:
             raise ValueError("'from' must be less than or equal to 'to'.")
         self.start_time = start
@@ -140,6 +141,7 @@ class StatsSummaryResponse(BaseModel):
 # ============================================================================
 # Provider, Key & Timeseries Stats Schemas (Day 46)
 # ============================================================================
+
 
 class ProviderStatsResponse(BaseModel):
     """Per-provider breakdown returned by GET /v1/stats/providers."""
@@ -181,6 +183,7 @@ class TimeSeriesPointResponse(BaseModel):
 # Circuit Breaker & Fallback Event Schemas (Day 49)
 # ============================================================================
 
+
 class BreakerStateResponse(BaseModel):
     """Read-only state snapshot for an individual provider circuit breaker."""
 
@@ -214,4 +217,3 @@ class BreakersStatsResponse(BaseModel):
     note: str = (
         "Circuit breaker states are stored in memory per worker process and are not shared across multiple replicas."
     )
-

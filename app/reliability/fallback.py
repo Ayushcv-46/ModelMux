@@ -8,7 +8,8 @@ If all fail, raises AllProvidersFailed (HTTP 503).
 
 import logging
 import time
-from typing import Any, Awaitable, Callable
+from collections.abc import Awaitable, Callable
+from typing import Any
 
 from app.config import AppConfig, load_yaml_config
 from app.errors import AllProvidersFailed, CircuitBreakerOpen
@@ -98,13 +99,13 @@ async def execute_fallback_chain(
         if cb is not None:
             cb.clock_fn = clock_fn
             if not cb.allow():
-                logger.warning(
-                    f"Circuit breaker for provider '{provider_name}' is {cb.state.value.upper()}. Skipping."
+                logger.warning(f"Circuit breaker for provider '{provider_name}' is {cb.state.value.upper()}. Skipping.")
+                errors.append(
+                    {
+                        "provider": provider_name,
+                        "error": f"Circuit breaker is {cb.state.value}",
+                    }
                 )
-                errors.append({
-                    "provider": provider_name,
-                    "error": f"Circuit breaker is {cb.state.value}",
-                })
                 continue
 
         # 4. Determine attempt timeout: bounded by remaining budget
@@ -116,14 +117,17 @@ async def execute_fallback_chain(
         def make_record_attempt(prov_name: str):
             def record_attempt(status: Any, duration_ms: int, error: Exception | None):
                 category = type(error).__name__ if error is not None else None
-                recorded_attempts.append({
-                    "attempt": len(recorded_attempts) + 1,
-                    "provider": prov_name,
-                    "status": status,
-                    "duration_ms": duration_ms,
-                    "error": sanitize_error(error) if error is not None else None,
-                    "error_category": category,
-                })
+                recorded_attempts.append(
+                    {
+                        "attempt": len(recorded_attempts) + 1,
+                        "provider": prov_name,
+                        "status": status,
+                        "duration_ms": duration_ms,
+                        "error": sanitize_error(error) if error is not None else None,
+                        "error_category": category,
+                    }
+                )
+
             return record_attempt
 
         try:

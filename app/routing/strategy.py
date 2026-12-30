@@ -7,7 +7,7 @@ Supports:
 """
 
 from abc import ABC, abstractmethod
-from typing import Mapping
+from collections.abc import Mapping
 
 from app.errors import ModelNotSupportedError, ProviderError
 from app.providers.base import BaseProvider

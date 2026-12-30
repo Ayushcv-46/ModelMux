@@ -10,10 +10,10 @@ Validates:
 """
 
 import asyncio
+
 import pytest
 
 from app.errors import (
-    ModelNotSupportedError,
     ProviderAuthenticationError,
     ProviderBadRequest,
     ProviderError,
@@ -143,6 +143,7 @@ def test_retry_immediate_success_calls_once():
 
 def test_retry_invalid_attempts_value():
     """attempts < 1 raises ValueError."""
+
     async def run():
         with pytest.raises(ValueError):
             await retry(lambda: None, attempts=0)

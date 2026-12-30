@@ -17,13 +17,12 @@ Verifies:
 """
 
 import asyncio
+
 import httpx
 import pytest
 
 from app.config import AppConfig, ProviderConfig, ReliabilityConfig
 from app.errors import (
-    AllProvidersFailed,
-    CircuitBreakerOpen,
     ProviderAuthenticationError,
     ProviderBadRequest,
     ProviderError,
@@ -208,6 +207,7 @@ def test_invalid_parameters():
 # ============================================================================
 # Day 29 Tests: Cool-down, HALF-OPEN trial probes, recovery & fallback loop
 # ============================================================================
+
 
 def test_cooldown_timer_transitions_open_to_half_open():
     """After recovery_timeout elapses, breaker automatically moves from OPEN to HALF_OPEN."""

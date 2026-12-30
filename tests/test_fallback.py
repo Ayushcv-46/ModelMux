@@ -10,13 +10,14 @@ Validates:
 """
 
 import asyncio
+
 import pytest
 
 from app.config import AppConfig, ProviderConfig, ReliabilityConfig
-from app.errors import AllProvidersFailed, ProviderError, ProviderTimeout
+from app.errors import AllProvidersFailed
 from app.providers.mock import MockProvider
 from app.reliability.fallback import execute_fallback_chain
-from app.schemas import ChatRequest, ChatResponse, Message
+from app.schemas import ChatRequest, Message
 
 
 def make_request(model: str | None = None) -> ChatRequest:
@@ -188,6 +189,7 @@ def test_fallback_chain_skips_incompatible_provider():
 
 def test_fallback_chain_empty_providers_raises_503():
     """Passing an empty list of providers raises AllProvidersFailed (503)."""
+
     async def run():
         with pytest.raises(AllProvidersFailed) as exc_info:
             await execute_fallback_chain(providers=[], request=make_request())

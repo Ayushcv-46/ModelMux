@@ -5,7 +5,7 @@ Prerequisites:
     docker compose up -d redis
 
 Usage:
-    .\venv\Scripts\python scripts/test_redis_limiter.py
+    .\venv\\Scripts\\python scripts/test_redis_limiter.py
 """
 
 import asyncio
@@ -47,7 +47,9 @@ async def main() -> None:
     print("\n--- Sleeping 1.1s for 1 token refill ---")
     await asyncio.sleep(1.1)
     allowed, retry_after = await limiter.check(test_key)
-    print(f"Request 5 (after refill): allowed={allowed}, retry_after={retry_after:.3f}s, remaining={limiter.last_remaining}")
+    print(
+        f"Request 5 (after refill): allowed={allowed}, retry_after={retry_after:.3f}s, remaining={limiter.last_remaining}"
+    )
 
     stored = await client.hgetall(f"ratelimit:{test_key}")
     print(f"\nRedis Hash state at 'ratelimit:{test_key}': {stored}")

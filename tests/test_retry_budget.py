@@ -11,6 +11,7 @@ Validates:
 
 import asyncio
 import time
+
 import pytest
 
 from app.config import load_yaml_config
@@ -27,6 +28,7 @@ def make_request(text: str = "Hello") -> ChatRequest:
 # ---------------------------------------------------------------------------
 # 1. Total Timeout / Budget Tests
 # ---------------------------------------------------------------------------
+
 
 def test_slow_failing_mock_cuts_off_at_total_budget():
     """
@@ -91,8 +93,8 @@ def test_backoff_sleep_aborts_if_delay_exceeds_budget():
             await retry(
                 flaky_call,
                 attempts=5,
-                base_delay=10.0,          # 10s backoff delay!
-                total_timeout_seconds=2.0, # only 2.0s total budget
+                base_delay=10.0,  # 10s backoff delay!
+                total_timeout_seconds=2.0,  # only 2.0s total budget
                 sleep_fn=fake_sleep,
             )
         elapsed = time.perf_counter() - start
@@ -107,6 +109,7 @@ def test_backoff_sleep_aborts_if_delay_exceeds_budget():
 
 def test_fast_call_succeeds_well_under_budget():
     """Fast call completing well within the budget returns normally."""
+
     async def fast_call():
         return ChatResponse(
             text="Instant answer",

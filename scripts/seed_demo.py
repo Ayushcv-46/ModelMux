@@ -23,7 +23,7 @@ if str(project_root) not in sys.path:
     sys.path.insert(0, str(project_root))
 
 from app.auth import create_api_key
-from app.db import ApiKey, DATABASE_URL, SessionLocal, init_db
+from app.db import DATABASE_URL, ApiKey, SessionLocal, init_db
 from app.reliability.sanitizer import redact_url_password
 
 DEFAULT_DEMO_NAME = "demo-key"

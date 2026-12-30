@@ -62,5 +62,7 @@ def legacy_tests_auth_override(request):
     try:
         yield
     finally:
-        if app.dependency_overrides.get(get_current_api_key) == (lambda: dummy_key) or app.dependency_overrides.get(get_current_api_key):
+        if app.dependency_overrides.get(get_current_api_key) == (lambda: dummy_key) or app.dependency_overrides.get(
+            get_current_api_key
+        ):
             app.dependency_overrides.pop(get_current_api_key, None)

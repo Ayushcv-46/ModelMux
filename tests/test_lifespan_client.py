@@ -1,7 +1,6 @@
 import asyncio
-from fastapi import Request
+
 import httpx
-import pytest
 
 from app.main import app, get_http_client, get_provider, lifespan
 from app.providers.groq import GroqProvider
@@ -9,6 +8,7 @@ from app.providers.groq import GroqProvider
 
 def test_lifespan_initializes_and_closes_http_client():
     """Verify that lifespan startup creates the shared client and shutdown closes it."""
+
     async def run():
         async with lifespan(app):
             # Assert client was created and stored in app.state

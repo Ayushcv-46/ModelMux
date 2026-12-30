@@ -1,5 +1,6 @@
 import time
 from typing import Any
+
 import httpx
 
 from app.config import settings
@@ -38,9 +39,7 @@ class GroqProvider(BaseProvider):
         model_name = request.model or self.default_model
         payload: dict[str, Any] = {
             "model": model_name,
-            "messages": [
-                {"role": msg.role, "content": msg.content} for msg in request.messages
-            ],
+            "messages": [{"role": msg.role, "content": msg.content} for msg in request.messages],
             "temperature": request.temperature,
             "max_tokens": request.max_tokens,
         }

@@ -162,11 +162,7 @@ async def test_postgresql_concurrent_chat_releases_connections():
         # Verify request logs persisted accurately and no idle-in-transaction connections remain
         verify_db = TestSessionLocal()
         try:
-            logs = (
-                verify_db.query(RequestLog)
-                .filter(RequestLog.tenant_id == "pg-conc-tenant")
-                .all()
-            )
+            logs = verify_db.query(RequestLog).filter(RequestLog.tenant_id == "pg-conc-tenant").all()
             assert len(logs) == CONCURRENT_REQUESTS
             assert {row.request_id for row in logs} == set(request_ids)
             assert all(row.status == "success" for row in logs)
@@ -176,8 +172,7 @@ async def test_postgresql_concurrent_chat_releases_connections():
 
             idle_in_tx = verify_db.execute(
                 text(
-                    "SELECT COUNT(*) FROM pg_stat_activity "
-                    "WHERE datname = :db_name AND state = 'idle in transaction'"
+                    "SELECT COUNT(*) FROM pg_stat_activity WHERE datname = :db_name AND state = 'idle in transaction'"
                 ),
                 {"db_name": db_name},
             ).scalar()

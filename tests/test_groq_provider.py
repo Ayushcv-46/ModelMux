@@ -1,12 +1,12 @@
 import asyncio
 import json
+
 import httpx
 import pytest
 
 from app.errors import ProviderError, ProviderRateLimited, ProviderTimeout
 from app.providers.groq import GroqProvider
 from app.schemas import ChatRequest, ChatResponse, Message
-
 
 MOCK_GROQ_RESPONSE = {
     "id": "chatcmpl-12345",
@@ -91,6 +91,7 @@ def test_groq_translates_request_and_headers_correctly(sample_request):
 
 def test_groq_rate_limited_returns_429():
     """Verify HTTP 429 maps to ProviderRateLimited."""
+
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(429, text="Rate limit reached: requests per minute")
 
@@ -110,6 +111,7 @@ def test_groq_rate_limited_returns_429():
 
 def test_groq_server_error_returns_502():
     """Verify HTTP 500/503 maps to ProviderError."""
+
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(500, text="Groq internal server error")
 
@@ -129,6 +131,7 @@ def test_groq_server_error_returns_502():
 
 def test_groq_timeout_returns_504():
     """Verify HTTP timeout maps to ProviderTimeout."""
+
     def handler(request: httpx.Request) -> httpx.Response:
         raise httpx.ReadTimeout("Groq request timed out")
 

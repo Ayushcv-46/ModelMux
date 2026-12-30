@@ -1,22 +1,21 @@
-from datetime import datetime
 import json
-from pathlib import Path
-from typing import Annotated
 import logging
 import math
 import os
 import time
 import uuid
 from contextlib import asynccontextmanager
+from datetime import datetime
+from pathlib import Path
+from typing import Annotated
+
+import httpx
+import redis.asyncio as aioredis
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, status
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-import httpx
 from pydantic import ValidationError
-import redis.asyncio as aioredis
 from sqlalchemy.orm import Session
-
-logger = logging.getLogger(__name__)
 
 from app.auth import (
     StatsAuthContext,
@@ -37,7 +36,7 @@ from app.providers.groq import GroqProvider
 from app.providers.mock import MockProvider
 from app.providers.ollama import OllamaProvider
 from app.ratelimit import InMemoryRateLimiter, RateLimiter
-from app.reliability import execute_fallback_chain, execute_with_timeout, retry
+from app.reliability import execute_fallback_chain
 from app.reliability.circuit_breaker import get_breaker_snapshots
 from app.reliability.sanitizer import redact_url_password, sanitize_error_message
 from app.routing.router import Router
@@ -45,11 +44,10 @@ from app.routing.strategy import (
     ExplicitStrategy,
     PriorityStrategy,
     RoundRobinStrategy,
-    RoutingStrategy,
 )
 from app.schemas import (
-    BreakerStateResponse,
     BreakersStatsResponse,
+    BreakerStateResponse,
     ChatRequest,
     ChatResponse,
     CreateApiKeyRequest,
@@ -74,6 +72,8 @@ from app.stats import (
     get_request_totals,
 )
 
+logger = logging.getLogger(__name__)
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -83,11 +83,11 @@ async def lifespan(app: FastAPI):
     # Configure connection pool limits and timeouts for upstream providers
     limits = httpx.Limits(
         max_keepalive_connections=20,  # keep up to 20 idle warm sockets
-        max_connections=100,           # allow up to 100 concurrent requests
+        max_connections=100,  # allow up to 100 concurrent requests
     )
     timeout = httpx.Timeout(
         timeout=60.0,  # overall operation deadline
-        connect=5.0,   # max 5s to establish TCP/TLS connection
+        connect=5.0,  # max 5s to establish TCP/TLS connection
     )
     app.state.http_client = httpx.AsyncClient(limits=limits, timeout=timeout)
 
@@ -413,11 +413,7 @@ async def chat(
 
     # Step 1: Check Redis cache before routing (only when safe: temp <= 0 or force_cache)
     cacheable = cache is not None and ResponseCache.is_cacheable(request, enabled=cache.enabled)
-    cache_key = (
-        build_cache_key(request, tenant_id=tenant_id, model=request.model)
-        if cacheable
-        else None
-    )
+    cache_key = build_cache_key(request, tenant_id=tenant_id, model=request.model) if cacheable else None
     if cache is not None and cache_key is not None:
         try:
             cached_response = await cache.get(cache_key)
@@ -646,7 +642,9 @@ def get_stats_summary(
 
 def _resolve_stats_tenant(auth_ctx: StatsAuthContext, requested_tenant_id: str | None) -> str | None:
     """Enforce admin-only global access and reject cross-tenant queries from non-admin keys."""
-    cleaned = requested_tenant_id.strip() if isinstance(requested_tenant_id, str) and requested_tenant_id.strip() else None
+    cleaned = (
+        requested_tenant_id.strip() if isinstance(requested_tenant_id, str) and requested_tenant_id.strip() else None
+    )
     if auth_ctx.is_admin:
         return cleaned
     if cleaned is not None and cleaned != auth_ctx.tenant_id:

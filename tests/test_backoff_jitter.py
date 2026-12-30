@@ -11,24 +11,20 @@ Validates:
 
 import asyncio
 import random
-import pytest
 
-from app.errors import ProviderError, ProviderRateLimited, ProviderTimeout
+from app.errors import ProviderError, ProviderRateLimited
 from app.reliability.retry import calculate_backoff, retry
 from app.schemas import ChatResponse
-
 
 # ---------------------------------------------------------------------------
 # 1. Backoff Formula & Capping Tests
 # ---------------------------------------------------------------------------
 
+
 def test_exponential_backoff_delays_grow():
     """Without jitter, delays double with each successive attempt."""
     base = 1.0
-    delays = [
-        calculate_backoff(attempt=i, base_delay=base, max_delay=60.0, jitter=False)
-        for i in range(1, 6)
-    ]
+    delays = [calculate_backoff(attempt=i, base_delay=base, max_delay=60.0, jitter=False) for i in range(1, 6)]
     # 2^0=1, 2^1=2, 2^2=4, 2^3=8, 2^4=16
     assert delays == [1.0, 2.0, 4.0, 8.0, 16.0]
     # Assert each step is strictly greater than the previous
@@ -39,10 +35,7 @@ def test_exponential_backoff_delays_grow():
 def test_exponential_backoff_is_capped_at_max_delay():
     """Delays never exceed max_delay regardless of attempt count."""
     max_d = 10.0
-    delays = [
-        calculate_backoff(attempt=i, base_delay=1.0, max_delay=max_d, jitter=False)
-        for i in range(1, 12)
-    ]
+    delays = [calculate_backoff(attempt=i, base_delay=1.0, max_delay=max_d, jitter=False) for i in range(1, 12)]
     # All later attempts must be exactly capped at 10.0
     assert all(d <= max_d for d in delays)
     assert delays[-1] == max_d
@@ -56,6 +49,7 @@ def test_zero_base_delay_returns_zero():
 # ---------------------------------------------------------------------------
 # 2. Randomized Jitter Tests (Engineering Refinement)
 # ---------------------------------------------------------------------------
+
 
 def test_randomized_capped_jitter_bounds():
     """Jittered delays fall within [0.5 * raw_delay, raw_delay]."""
@@ -76,14 +70,8 @@ def test_assert_no_synchronized_retries():
     rng_client_a = random.Random(42)
     rng_client_b = random.Random(1337)
 
-    delays_a = [
-        calculate_backoff(attempt=i, base_delay=1.0, rng=rng_client_a)
-        for i in range(1, 6)
-    ]
-    delays_b = [
-        calculate_backoff(attempt=i, base_delay=1.0, rng=rng_client_b)
-        for i in range(1, 6)
-    ]
+    delays_a = [calculate_backoff(attempt=i, base_delay=1.0, rng=rng_client_a) for i in range(1, 6)]
+    delays_b = [calculate_backoff(attempt=i, base_delay=1.0, rng=rng_client_b) for i in range(1, 6)]
 
     # The sequences must not be identical
     assert delays_a != delays_b
@@ -95,6 +83,7 @@ def test_assert_no_synchronized_retries():
 # ---------------------------------------------------------------------------
 # 3. Injectable Sleep Tests (Zero-Latency Verification)
 # ---------------------------------------------------------------------------
+
 
 def test_retry_uses_injectable_sleep_with_growing_delays():
     """Verify that retry() calls the injected sleep_fn with growing delays."""

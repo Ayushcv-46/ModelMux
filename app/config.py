@@ -1,8 +1,9 @@
-from typing import Literal
 import os
 from pathlib import Path
-from pydantic import BaseModel, Field
+from typing import Literal
+
 import yaml
+from pydantic import BaseModel, Field
 
 try:
     from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -30,6 +31,7 @@ try:
     settings = Settings()
 
 except ImportError:
+
     class Settings:  # type: ignore
         def __init__(self):
             env_file = Path(".env")
@@ -58,6 +60,7 @@ except ImportError:
 # ============================================================================
 # YAML Configuration Models (Day 19: Config-driven design)
 # ============================================================================
+
 
 class RoutingConfig(BaseModel):
     strategy: str = "priority"
@@ -152,7 +155,7 @@ def load_yaml_config(config_path: str | Path | None = None) -> AppConfig:
     if not p.is_file():
         return AppConfig()
     try:
-        with open(p, "r", encoding="utf-8") as f:
+        with open(p, encoding="utf-8") as f:
             data = yaml.safe_load(f) or {}
         return AppConfig(**data)
     except Exception:

@@ -14,6 +14,7 @@ Verifies:
 
 import subprocess
 import sys
+
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.exc import IntegrityError

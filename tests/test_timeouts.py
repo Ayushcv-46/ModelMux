@@ -11,9 +11,10 @@ Validates:
 
 import asyncio
 import time
+
 import pytest
 
-from app.config import AppConfig, ProviderConfig, load_yaml_config
+from app.config import load_yaml_config
 from app.errors import ProviderTimeout
 from app.providers.mock import MockProvider
 from app.reliability.timeout import execute_with_timeout
@@ -30,6 +31,7 @@ def test_slow_mock_times_out_at_one_second():
     Test with a Mock set to 3 seconds and a 1-second limit.
     Output: the slow call fails at about 1 second, not 3.
     """
+
     async def run():
         provider = MockProvider(min_delay=3.0, max_delay=3.0)
         request = make_request()
@@ -50,6 +52,7 @@ def test_slow_mock_times_out_at_one_second():
 
 def test_fast_call_succeeds_under_timeout():
     """Calls finishing within the timeout deadline return ChatResponse cleanly."""
+
     async def run():
         provider = MockProvider(min_delay=0.01, max_delay=0.02)
         request = make_request()

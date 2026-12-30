@@ -4,7 +4,6 @@ from app.errors import ProviderError, ProviderRateLimited, ProviderTimeout
 from app.main import app
 
 
-
 @app.get("/_test/timeout")
 async def _raise_timeout():
     raise ProviderTimeout("provider took too long", provider="mock")
@@ -46,4 +45,3 @@ def test_base_error_returns_502():
 def test_children_are_provider_errors():
     assert isinstance(ProviderTimeout("x"), ProviderError)
     assert isinstance(ProviderRateLimited("x"), ProviderError)
-

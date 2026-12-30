@@ -11,8 +11,8 @@ Validates:
 
 import pytest
 
-from app.config import AppConfig, ProviderConfig, RoutingConfig, load_yaml_config
-from app.errors import ModelNotSupportedError, ProviderError
+from app.config import load_yaml_config
+from app.errors import ModelNotSupportedError
 from app.providers.gemini import GeminiProvider
 from app.providers.groq import GroqProvider
 from app.providers.mock import MockProvider
@@ -57,6 +57,7 @@ def make_request(model: str | None = None) -> ChatRequest:
 # ---------------------------------------------------------------------------
 # PriorityStrategy Tests
 # ---------------------------------------------------------------------------
+
 
 def test_priority_strategy_respects_custom_order(sample_providers):
     """PriorityStrategy orders providers matching the input priority list."""
@@ -110,6 +111,7 @@ def test_router_empty_providers_raises_runtime_error():
 # RoundRobinStrategy Tests (Day 19)
 # ---------------------------------------------------------------------------
 
+
 def test_round_robin_strategy_cycles_providers(sample_providers):
     """RoundRobinStrategy rotates through providers sequentially with each invocation."""
     order = ["groq", "gemini", "ollama"]
@@ -144,6 +146,7 @@ def test_round_robin_defaults_to_all_providers_when_no_order_given(sample_provid
 # ---------------------------------------------------------------------------
 # ExplicitStrategy Tests (Day 19)
 # ---------------------------------------------------------------------------
+
 
 def test_explicit_strategy_routes_to_exact_provider(sample_providers, sample_model_mapping):
     """ExplicitStrategy selects the provider mapped to the client's requested model."""
@@ -193,6 +196,7 @@ def test_explicit_strategy_falls_back_when_model_is_none(sample_providers, sampl
 # ---------------------------------------------------------------------------
 # Config-Driven Design Tests (Day 19)
 # ---------------------------------------------------------------------------
+
 
 def test_load_yaml_config_parses_file(tmp_path):
     """Verify load_yaml_config correctly parses strategies and provider models."""

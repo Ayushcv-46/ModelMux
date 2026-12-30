@@ -20,7 +20,7 @@ from sqlalchemy.pool import StaticPool
 from app.auth import create_api_key
 from app.cache import ResponseCache
 from app.config import load_yaml_config
-from app.db import Base, RequestLog, get_db, init_db
+from app.db import Base, get_db, init_db
 from app.main import app, get_provider, get_rate_limiter, get_response_cache
 from app.providers.groq import GroqProvider
 from app.providers.mock import MockProvider

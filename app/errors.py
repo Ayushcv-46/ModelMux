@@ -6,7 +6,6 @@ Provides:
 - get_retry_after(error): Extracts upstream Retry-After delay if provided.
 """
 
-from typing import Any
 import httpx
 
 

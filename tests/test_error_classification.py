@@ -40,6 +40,7 @@ def make_http_status_error(status_code: int, headers: dict | None = None) -> htt
 # Parametrized Test Table: Retryable vs. Non-Retryable
 # ---------------------------------------------------------------------------
 
+
 @pytest.mark.parametrize(
     "error,expected",
     [
@@ -58,7 +59,6 @@ def make_http_status_error(status_code: int, headers: dict | None = None) -> htt
         (make_http_status_error(502), True),
         (make_http_status_error(503), True),
         (make_http_status_error(429), True),
-
         # --- NON-RETRYABLE CASES (Permanent failures) ---
         (ModelNotSupportedError("Unsupported model"), False),
         (ProviderAuthenticationError("Invalid API key"), False),
@@ -84,6 +84,7 @@ def test_is_retryable_table(error, expected):
 # ---------------------------------------------------------------------------
 # Retry-After Header Extraction Tests
 # ---------------------------------------------------------------------------
+
 
 def test_get_retry_after_from_provider_rate_limited():
     """Extract retry_after seconds when attached to ProviderRateLimited."""

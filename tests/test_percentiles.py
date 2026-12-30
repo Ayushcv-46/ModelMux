@@ -9,7 +9,7 @@ Verifies:
 5. Cached and failed requests are included by default and can be excluded via flags.
 """
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import create_engine
@@ -32,7 +32,7 @@ def latency_db() -> Session:
     TestingSession = sessionmaker(autocommit=False, autoflush=False, bind=engine)
     session = TestingSession()
 
-    base = datetime(2026, 12, 24, 10, 0, 0, tzinfo=timezone.utc)
+    base = datetime(2026, 12, 24, 10, 0, 0, tzinfo=UTC)
 
     # groq (tenant-a): 5 requests -> [10, 20, 30, 40, 50] ms (includes 1 cache hit at 10ms, 1 error at 50ms)
     # Inclusive quantiles for [10, 20, 30, 40, 50]:
@@ -168,15 +168,12 @@ def test_provider_latency_percentiles_per_provider_and_single_item(latency_db):
 
 def test_time_range_filtering_and_empty_dataset(latency_db):
     """Time window filters latencies accurately and records window bounds; empty window returns []."""
-    base = datetime(2026, 12, 24, 10, 0, 0, tzinfo=timezone.utc)
+    base = datetime(2026, 12, 24, 10, 0, 0, tzinfo=UTC)
     start = base
     end = base + timedelta(minutes=20)
 
     # Within [10:00, 10:20]: groq has [20, 30, 40] -> p50=30.0, p95=39.0, p99=39.8
-    results = {
-        r.provider: r
-        for r in get_provider_latency_percentiles(latency_db, start_time=start, end_time=end)
-    }
+    results = {r.provider: r for r in get_provider_latency_percentiles(latency_db, start_time=start, end_time=end)}
     groq = results["groq"]
     assert groq.sample_count == 3
     assert groq.p50_ms == 30.0
@@ -186,7 +183,7 @@ def test_time_range_filtering_and_empty_dataset(latency_db):
     assert groq.window_end == end
 
     # Empty future window
-    future = datetime(2030, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
+    future = datetime(2030, 1, 1, 0, 0, 0, tzinfo=UTC)
     assert get_provider_latency_percentiles(latency_db, start_time=future) == []
 
 
@@ -197,9 +194,7 @@ def test_tenant_isolation_and_optional_cache_error_exclusions(latency_db):
     assert tenant_b[0].sample_count == 2
 
     # Default for tenant-a groq includes cached (10ms) and error (50ms) -> 5 samples
-    tenant_a_all = {
-        r.provider: r for r in get_provider_latency_percentiles(latency_db, tenant_id="tenant-a")
-    }
+    tenant_a_all = {r.provider: r for r in get_provider_latency_percentiles(latency_db, tenant_id="tenant-a")}
     assert tenant_a_all["groq"].sample_count == 5
 
     # Excluding cached and errors leaves [20, 30, 40] -> 3 samples
@@ -220,8 +215,8 @@ def test_tenant_isolation_and_optional_cache_error_exclusions(latency_db):
 
 def test_invalid_time_range_raises_value_error(latency_db):
     """start_time > end_time raises ValueError."""
-    t1 = datetime(2026, 12, 24, 12, 0, 0, tzinfo=timezone.utc)
-    t2 = datetime(2026, 12, 24, 10, 0, 0, tzinfo=timezone.utc)
+    t1 = datetime(2026, 12, 24, 12, 0, 0, tzinfo=UTC)
+    t2 = datetime(2026, 12, 24, 10, 0, 0, tzinfo=UTC)
 
     with pytest.raises(ValueError):
         get_provider_latency_percentiles(latency_db, start_time=t1, end_time=t2)

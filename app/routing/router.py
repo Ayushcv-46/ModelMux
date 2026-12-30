@@ -2,7 +2,7 @@
 Router module: coordinates strategies and provider instances.
 """
 
-from typing import Mapping
+from collections.abc import Mapping
 
 from app.providers.base import BaseProvider
 from app.routing.strategy import PriorityStrategy, RoutingStrategy

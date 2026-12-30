@@ -1,12 +1,12 @@
 import asyncio
 import json
+
 import httpx
 import pytest
 
 from app.errors import ProviderError, ProviderRateLimited, ProviderTimeout
 from app.providers.gemini import GeminiProvider
 from app.schemas import ChatRequest, ChatResponse, Message
-
 
 MOCK_GEMINI_RESPONSE = {
     "candidates": [
@@ -61,7 +61,10 @@ def test_gemini_translates_request_and_roles_correctly(sample_request):
     response = asyncio.run(run())
 
     # 1. URL and query param check
-    assert "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent" in recorded_request["url"]
+    assert (
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent"
+        in recorded_request["url"]
+    )
     assert "key=test-key-123" in recorded_request["url"]
     assert recorded_request["method"] == "POST"
 
@@ -88,6 +91,7 @@ def test_gemini_translates_request_and_roles_correctly(sample_request):
 
 def test_gemini_rate_limited_returns_429():
     """Verify HTTP 429 maps to ProviderRateLimited."""
+
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(429, text="Resource exhausted: quota exceeded")
 
@@ -107,6 +111,7 @@ def test_gemini_rate_limited_returns_429():
 
 def test_gemini_server_error_returns_502():
     """Verify HTTP 500/503 maps to ProviderError."""
+
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(503, text="Service Unavailable")
 
@@ -126,6 +131,7 @@ def test_gemini_server_error_returns_502():
 
 def test_gemini_timeout_returns_504():
     """Verify HTTP timeout maps to ProviderTimeout."""
+
     def handler(request: httpx.Request) -> httpx.Response:
         raise httpx.ReadTimeout("Request timed out")
 

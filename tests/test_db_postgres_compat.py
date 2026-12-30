@@ -10,7 +10,7 @@ Verifies:
 """
 
 import os
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -31,14 +31,8 @@ from app.stats import (
 
 def test_normalize_database_url():
     assert normalize_database_url("sqlite:///./modelmux.db") == "sqlite:///./modelmux.db"
-    assert (
-        normalize_database_url("postgres://u:p@db:5432/modelmux")
-        == "postgresql+psycopg://u:p@db:5432/modelmux"
-    )
-    assert (
-        normalize_database_url("postgresql://u:p@db:5432/modelmux")
-        == "postgresql+psycopg://u:p@db:5432/modelmux"
-    )
+    assert normalize_database_url("postgres://u:p@db:5432/modelmux") == "postgresql+psycopg://u:p@db:5432/modelmux"
+    assert normalize_database_url("postgresql://u:p@db:5432/modelmux") == "postgresql+psycopg://u:p@db:5432/modelmux"
     assert (
         normalize_database_url("postgresql+psycopg://u:p@db:5432/modelmux")
         == "postgresql+psycopg://u:p@db:5432/modelmux"
@@ -134,44 +128,46 @@ def test_live_postgresql_roundtrip_and_stats():
         )
         assert verify_api_key(db, plain_key) is not None
 
-        now = datetime.now(timezone.utc)
-        db.add_all([
-            RequestLog(
-                request_id="pg_req_1",
-                tenant_id="pg-smoke-tenant",
-                api_key_id=key_rec.id,
-                created_at=now,
-                provider="mock_b",
-                model="mock-1",
-                status="success",
-                latency_ms=40,
-                tokens_in=4,
-                tokens_out=5,
-                cache_hit=False,
-                cost_usd=0.00001,
-                usage_source="estimated",
-                attempts=[
-                    {"attempt": 1, "provider": "mock_a", "status": 502, "duration_ms": 5, "error": "fail"},
-                    {"attempt": 2, "provider": "mock_b", "status": 200, "duration_ms": 35, "error": None},
-                ],
-            ),
-            RequestLog(
-                request_id="pg_req_2",
-                tenant_id="pg-smoke-tenant",
-                api_key_id=key_rec.id,
-                created_at=now,
-                provider="mock_b",
-                model="mock-1",
-                status="success",
-                latency_ms=2,
-                tokens_in=4,
-                tokens_out=5,
-                cache_hit=True,
-                cost_usd=0.0,
-                usage_source="cache",
-                attempts=[],
-            ),
-        ])
+        now = datetime.now(UTC)
+        db.add_all(
+            [
+                RequestLog(
+                    request_id="pg_req_1",
+                    tenant_id="pg-smoke-tenant",
+                    api_key_id=key_rec.id,
+                    created_at=now,
+                    provider="mock_b",
+                    model="mock-1",
+                    status="success",
+                    latency_ms=40,
+                    tokens_in=4,
+                    tokens_out=5,
+                    cache_hit=False,
+                    cost_usd=0.00001,
+                    usage_source="estimated",
+                    attempts=[
+                        {"attempt": 1, "provider": "mock_a", "status": 502, "duration_ms": 5, "error": "fail"},
+                        {"attempt": 2, "provider": "mock_b", "status": 200, "duration_ms": 35, "error": None},
+                    ],
+                ),
+                RequestLog(
+                    request_id="pg_req_2",
+                    tenant_id="pg-smoke-tenant",
+                    api_key_id=key_rec.id,
+                    created_at=now,
+                    provider="mock_b",
+                    model="mock-1",
+                    status="success",
+                    latency_ms=2,
+                    tokens_in=4,
+                    tokens_out=5,
+                    cache_hit=True,
+                    cost_usd=0.0,
+                    usage_source="cache",
+                    attempts=[],
+                ),
+            ]
+        )
         db.commit()
 
         totals = get_request_totals(db, tenant_id="pg-smoke-tenant")

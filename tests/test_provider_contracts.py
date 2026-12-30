@@ -80,6 +80,7 @@ SAMPLE_REQUEST = ChatRequest(
 # CONTRACT 1: Happy Path Behavior
 # ============================================================================
 
+
 @pytest.mark.parametrize(
     "provider_name",
     ["groq", "gemini", "ollama"],
@@ -143,6 +144,7 @@ def test_all_providers_return_valid_chat_response(provider_name):
 # CONTRACT 2: Error Handling on Network Failure
 # ============================================================================
 
+
 @pytest.mark.parametrize(
     "provider_name",
     ["groq", "gemini", "ollama"],
@@ -152,6 +154,7 @@ def test_all_providers_raise_provider_error_on_connection_failure(provider_name)
     CONTRACT: When network connection fails (httpx.ConnectError), every provider
     MUST catch it and re-raise ModelMux's standard ProviderError.
     """
+
     def error_handler(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("Connection refused by target host")
 

@@ -11,6 +11,7 @@ Validates:
 """
 
 import asyncio
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -20,11 +21,11 @@ from sqlalchemy.pool import StaticPool
 from app.config import AppConfig, ProviderConfig, ReliabilityConfig
 from app.db import Base, RequestLog, get_db, init_db
 from app.errors import AllProvidersFailed, ProviderError
-from app.main import app, get_provider, get_requests
+from app.main import app, get_provider
 from app.providers.mock import MockProvider
 from app.reliability.fallback import execute_fallback_chain
 from app.reliability.sanitizer import sanitize_error, sanitize_error_message
-from app.schemas import ChatRequest, Message, RequestLogResponse
+from app.schemas import ChatRequest, Message
 
 
 def make_request(prompt: str = "Hello", model: str | None = None) -> ChatRequest:

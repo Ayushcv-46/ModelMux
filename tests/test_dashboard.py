@@ -10,6 +10,7 @@ Verifies:
    return accurate live data after /v1/chat requests.
 """
 
+from datetime import UTC
 from pathlib import Path
 
 import pytest
@@ -156,7 +157,7 @@ def test_dashboard_backing_apis_and_request_id_filter(dashboard_db):
 
 def test_dashboard_day48_provider_latency_key_table_and_time_filters(dashboard_db):
     """Verify /v1/stats/providers, /v1/stats/keys, and time-range filtering for Day 48 views."""
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
     rec, api_key = create_api_key(dashboard_db, name="dash-d48", rate_limit=50, tenant_id="tenant-d48")
     client = TestClient(app)
@@ -169,7 +170,7 @@ def test_dashboard_day48_provider_latency_key_table_and_time_filters(dashboard_d
     )
     assert r.status_code == 200
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     params = {
         "from": (now - timedelta(minutes=15)).isoformat(),
         "to": (now + timedelta(minutes=1)).isoformat(),

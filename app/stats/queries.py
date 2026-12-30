@@ -15,10 +15,10 @@ Latency Percentile Policy (Day 44):
   `include_cached=False` or `include_errors=False`.
 """
 
+import statistics
 from collections import defaultdict
 from collections.abc import Sequence
-from datetime import datetime, timezone
-import statistics
+from datetime import UTC, datetime
 from typing import Literal
 
 from pydantic import BaseModel
@@ -67,7 +67,7 @@ def _normalize_utc(dt: datetime | None) -> datetime | None:
     if dt is None:
         return None
     if dt.tzinfo is not None:
-        return dt.astimezone(timezone.utc)
+        return dt.astimezone(UTC)
     return dt
 
 
@@ -381,7 +381,7 @@ def get_key_stats(
 def _truncate_bucket(dt: datetime, bucket: TimeBucket) -> datetime:
     utc_dt = _normalize_utc(dt)
     if utc_dt is not None and utc_dt.tzinfo is None:
-        utc_dt = utc_dt.replace(tzinfo=timezone.utc)
+        utc_dt = utc_dt.replace(tzinfo=UTC)
     if utc_dt is None:
         raise ValueError("created_at cannot be None")
     if bucket == "minute":

@@ -21,13 +21,12 @@ import asyncio
 import logging
 import random
 import time
-from typing import Any, Awaitable, Callable, TypeVar
+from collections.abc import Awaitable, Callable
+from typing import Any
 
 from app.errors import ProviderTimeout, get_retry_after, is_retryable
 
 logger = logging.getLogger(__name__)
-
-T = TypeVar("T")
 
 
 def calculate_backoff(
@@ -58,7 +57,7 @@ def calculate_backoff(
     return generator.uniform(0.5 * raw_delay, raw_delay)
 
 
-async def retry(
+async def retry[T](
     fn: Callable[[], Awaitable[T]],
     attempts: int = 3,
     base_delay: float = 0.5,
@@ -180,9 +179,7 @@ async def retry(
                     )
                     break
 
-            logger.info(
-                f"Attempt {attempt}/{attempts} failed with retryable error: {err}. Retrying in {delay:.2f}s..."
-            )
+            logger.info(f"Attempt {attempt}/{attempts} failed with retryable error: {err}. Retrying in {delay:.2f}s...")
 
             if delay > 0:
                 await sleeper(delay)

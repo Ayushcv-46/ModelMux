@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
+
 from app.schemas import ChatRequest, ChatResponse
-from app.schemas import ChatRequest
 
 
 def test_valid_request_fills_defaults():

@@ -15,6 +15,7 @@ Engineering refinements:
 
 import asyncio
 import time
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -23,8 +24,8 @@ from sqlalchemy.pool import StaticPool
 
 from app.config import AppConfig, ProviderConfig, ReliabilityConfig
 from app.db import Base, RequestLog, get_db
-from app.errors import AllProvidersFailed, CircuitBreakerOpen, ProviderError, ProviderTimeout
-from app.main import app, get_provider, get_router
+from app.errors import AllProvidersFailed, ProviderError
+from app.main import app, get_router
 from app.providers.mock import MockProvider
 from app.reliability.circuit_breaker import CircuitBreaker, CircuitState
 from app.reliability.fallback import execute_fallback_chain
@@ -380,8 +381,12 @@ def test_scenario_6_circuit_breaker_fast_fail_and_recovery():
         nonlocal current_time
 
         # Fail twice -> trips breaker to OPEN
-        await execute_fallback_chain([provider_a, provider_b], make_request(), cfg=cfg, clock_fn=fake_clock, breakers=breakers)
-        await execute_fallback_chain([provider_a, provider_b], make_request(), cfg=cfg, clock_fn=fake_clock, breakers=breakers)
+        await execute_fallback_chain(
+            [provider_a, provider_b], make_request(), cfg=cfg, clock_fn=fake_clock, breakers=breakers
+        )
+        await execute_fallback_chain(
+            [provider_a, provider_b], make_request(), cfg=cfg, clock_fn=fake_clock, breakers=breakers
+        )
         assert cb_a.is_open is True
 
         # Call 3: Breaker is OPEN -> provider_a skipped in 0ms!

@@ -1,6 +1,7 @@
 import os
 import time
 from typing import Any
+
 import httpx
 
 from app.errors import ProviderError, ProviderTimeout
@@ -36,9 +37,7 @@ class OllamaProvider(BaseProvider):
         """Translate ModelMux ChatRequest into Ollama's /api/chat payload."""
         payload: dict[str, Any] = {
             "model": request.model or self.default_model,
-            "messages": [
-                {"role": msg.role, "content": msg.content} for msg in request.messages
-            ],
+            "messages": [{"role": msg.role, "content": msg.content} for msg in request.messages],
             "stream": False,
             "options": {
                 "temperature": request.temperature,

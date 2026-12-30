@@ -113,8 +113,7 @@ class ModelMuxUser(HttpUser):
             provider = body.get("provider")
             if provider != "mock":
                 resp.failure(
-                    f"Expected provider='mock' but got {provider!r}; "
-                    "start ModelMux with CONFIG_PATH=config.mock.yaml"
+                    f"Expected provider='mock' but got {provider!r}; start ModelMux with CONFIG_PATH=config.mock.yaml"
                 )
                 return
 

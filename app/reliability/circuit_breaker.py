@@ -11,11 +11,10 @@ States:
 - HALF_OPEN: Recovery trial state. Allows exactly ONE trial probe through to test health.
 """
 
-from collections.abc import Sequence
-from enum import Enum
 import logging
 import time
-from typing import Callable
+from collections.abc import Callable, Sequence
+from enum import StrEnum
 
 import httpx
 
@@ -30,7 +29,7 @@ from app.errors import (
 logger = logging.getLogger(__name__)
 
 
-class CircuitState(str, Enum):
+class CircuitState(StrEnum):
     """The three canonical states of a circuit breaker."""
 
     CLOSED = "closed"
@@ -201,9 +200,7 @@ class CircuitBreaker:
             # Concurrency guard: guarantee at most one probe in flight
             if not self._half_open_probe_in_flight:
                 self._half_open_probe_in_flight = True
-                logger.info(
-                    f"Circuit breaker for provider '{self.name}': trial probe granted in HALF_OPEN state."
-                )
+                logger.info(f"Circuit breaker for provider '{self.name}': trial probe granted in HALF_OPEN state.")
                 return True
             logger.debug(
                 f"Circuit breaker for provider '{self.name}': trial probe already in flight, rejecting concurrent call."
@@ -225,9 +222,7 @@ class CircuitBreaker:
         self._half_open_probe_in_flight = False
 
         if prev_state != CircuitState.CLOSED:
-            logger.info(
-                f"Circuit breaker for provider '{self.name}' recovered: {prev_state.value} -> CLOSED."
-            )
+            logger.info(f"Circuit breaker for provider '{self.name}' recovered: {prev_state.value} -> CLOSED.")
 
     def record_failure(self, error: Exception | None = None) -> bool:
         """
@@ -239,16 +234,12 @@ class CircuitBreaker:
         Returns:
             bool: True if this failure caused the breaker to transition/trip to OPEN, False otherwise.
         """
-        if error is not None and not counts_toward_breaker(
-            error, trip_on_rate_limit=self.trip_on_rate_limit
-        ):
+        if error is not None and not counts_toward_breaker(error, trip_on_rate_limit=self.trip_on_rate_limit):
             # If a trial probe in HALF_OPEN failed on a client error (e.g. bad prompt),
             # release probe lock so future requests are not stuck
             if self._state == CircuitState.HALF_OPEN:
                 self._half_open_probe_in_flight = False
-            logger.debug(
-                f"Circuit breaker '{self.name}': ignoring non-qualifying error '{type(error).__name__}'."
-            )
+            logger.debug(f"Circuit breaker '{self.name}': ignoring non-qualifying error '{type(error).__name__}'.")
             return False
 
         now = self.clock_fn()
@@ -333,15 +324,17 @@ def get_breaker_snapshots(
     for name in sorted(names):
         cb = _CIRCUIT_BREAKERS.get(name)
         if cb is None:
-            snapshots.append({
-                "provider": name,
-                "state": CircuitState.CLOSED.value,
-                "failure_count": 0,
-                "failure_threshold": default_failure_threshold,
-                "recovery_timeout": float(default_recovery_timeout),
-                "probe_in_flight": False,
-                "cooldown_remaining_seconds": 0.0,
-            })
+            snapshots.append(
+                {
+                    "provider": name,
+                    "state": CircuitState.CLOSED.value,
+                    "failure_count": 0,
+                    "failure_threshold": default_failure_threshold,
+                    "recovery_timeout": float(default_recovery_timeout),
+                    "probe_in_flight": False,
+                    "cooldown_remaining_seconds": 0.0,
+                }
+            )
             continue
 
         now = cb.clock_fn()
@@ -350,15 +343,17 @@ def get_breaker_snapshots(
         if cb._state == CircuitState.OPEN and cb.opened_at is not None:
             cooldown_remaining = max(0.0, round(cb.recovery_timeout - (now - cb.opened_at), 2))
 
-        snapshots.append({
-            "provider": name,
-            "state": effective_state.value,
-            "failure_count": cb.failure_count,
-            "failure_threshold": cb.failure_threshold,
-            "recovery_timeout": float(cb.recovery_timeout),
-            "probe_in_flight": bool(cb._half_open_probe_in_flight),
-            "cooldown_remaining_seconds": cooldown_remaining,
-        })
+        snapshots.append(
+            {
+                "provider": name,
+                "state": effective_state.value,
+                "failure_count": cb.failure_count,
+                "failure_threshold": cb.failure_threshold,
+                "recovery_timeout": float(cb.recovery_timeout),
+                "probe_in_flight": bool(cb._half_open_probe_in_flight),
+                "cooldown_remaining_seconds": cooldown_remaining,
+            }
+        )
 
     return snapshots
 

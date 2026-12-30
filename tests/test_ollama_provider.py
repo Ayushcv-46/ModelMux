@@ -1,12 +1,12 @@
 import asyncio
 import json
+
 import httpx
 import pytest
 
 from app.errors import ProviderError, ProviderTimeout
 from app.providers.ollama import OllamaProvider
 from app.schemas import ChatRequest, ChatResponse, Message
-
 
 MOCK_OLLAMA_RESPONSE = {
     "model": "qwen2.5:3b",
@@ -92,6 +92,7 @@ def test_ollama_uses_default_model_when_none_provided():
 
 def test_ollama_connect_error_raises_provider_error(sample_request):
     """Test that network connection refusal maps to ProviderError."""
+
     def handler(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("Connection refused")
 
@@ -110,6 +111,7 @@ def test_ollama_connect_error_raises_provider_error(sample_request):
 
 def test_ollama_timeout_raises_provider_timeout(sample_request):
     """Test that HTTP timeout maps to ProviderTimeout."""
+
     def handler(request: httpx.Request) -> httpx.Response:
         raise httpx.ReadTimeout("Request timed out")
 
@@ -128,6 +130,7 @@ def test_ollama_timeout_raises_provider_timeout(sample_request):
 
 def test_ollama_server_error_status_raises_provider_error(sample_request):
     """Test that HTTP 500 status from Ollama server raises ProviderError."""
+
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(500, text="Internal server error in llama.cpp")
 

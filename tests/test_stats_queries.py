@@ -9,7 +9,7 @@ Tests SQLAlchemy aggregate queries in app/stats/queries.py against a known datas
 5. Invalid time range (start_time > end_time) raises ValueError.
 """
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import create_engine
@@ -32,7 +32,7 @@ def stats_db() -> Session:
     TestingSession = sessionmaker(autocommit=False, autoflush=False, bind=engine)
     session = TestingSession()
 
-    base = datetime(2026, 12, 18, 10, 0, 0, tzinfo=timezone.utc)
+    base = datetime(2026, 12, 18, 10, 0, 0, tzinfo=UTC)
 
     # Known dataset (6 rows):
     # - 4 successes, 2 failures -> error_rate = 2/6
@@ -157,8 +157,8 @@ def test_totals_grouped_by_provider_match_manual_count(stats_db):
 
 def test_time_range_filter_slices_dataset_accurately(stats_db):
     """Filtering [09:00 UTC, 11:00 UTC] includes r2, r3, r4, r5 only."""
-    start = datetime(2026, 12, 18, 9, 0, 0, tzinfo=timezone.utc)
-    end = datetime(2026, 12, 18, 11, 0, 0, tzinfo=timezone.utc)
+    start = datetime(2026, 12, 18, 9, 0, 0, tzinfo=UTC)
+    end = datetime(2026, 12, 18, 11, 0, 0, tzinfo=UTC)
 
     totals = get_request_totals(stats_db, start_time=start, end_time=end)
     # r2 (err, 0), r3 (ok, 0.002), r4 (err, 0), r5 (ok, 0.003) -> 4 reqs, 2 errs, $0.005
@@ -182,7 +182,7 @@ def test_tenant_filter_and_empty_range_return_safe_zeroes(stats_db):
     assert tenant_a.error_rate == pytest.approx(1 / 3)
     assert tenant_a.total_cost_usd == pytest.approx(0.003)
 
-    future = datetime(2030, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
+    future = datetime(2030, 1, 1, 0, 0, 0, tzinfo=UTC)
     empty = get_request_totals(stats_db, start_time=future)
     assert empty.total_requests == 0
     assert empty.error_count == 0
@@ -193,8 +193,8 @@ def test_tenant_filter_and_empty_range_return_safe_zeroes(stats_db):
 
 def test_invalid_time_range_raises_value_error(stats_db):
     """start_time after end_time fails loudly with ValueError."""
-    t1 = datetime(2026, 12, 18, 12, 0, 0, tzinfo=timezone.utc)
-    t2 = datetime(2026, 12, 18, 9, 0, 0, tzinfo=timezone.utc)
+    t1 = datetime(2026, 12, 18, 12, 0, 0, tzinfo=UTC)
+    t2 = datetime(2026, 12, 18, 9, 0, 0, tzinfo=UTC)
 
     with pytest.raises(ValueError):
         get_request_totals(stats_db, start_time=t1, end_time=t2)

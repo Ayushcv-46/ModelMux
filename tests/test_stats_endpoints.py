@@ -9,7 +9,7 @@ Verifies:
 5. Tenant isolation and admin-only global aggregates (401 unauthenticated, 403 cross-tenant/revoked).
 """
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -62,7 +62,7 @@ def stats_api_db():
     key_b_rec.throttled_count = 5
     session.commit()
 
-    base = datetime(2026, 12, 25, 10, 0, 0, tzinfo=timezone.utc)
+    base = datetime(2026, 12, 25, 10, 0, 0, tzinfo=UTC)
 
     # Known 6-row dataset:
     # - groq (tenant-alpha, key_a1): latencies [10, 20, 30, 40, 50] -> p50=30.0, p95=48.0, p99=49.6
@@ -313,10 +313,7 @@ def test_timeseries_endpoint_minute_and_hour_buckets_and_validation(stats_api_db
     assert hr_pts[0]["cost_usd"] == pytest.approx(0.006)
 
     # Validation errors -> 422
-    assert (
-        client.get("/v1/stats/timeseries", headers=ADMIN_HEADERS, params={"bucket": "week"}).status_code
-        == 422
-    )
+    assert client.get("/v1/stats/timeseries", headers=ADMIN_HEADERS, params={"bucket": "week"}).status_code == 422
     assert (
         client.get(
             "/v1/stats/timeseries",
