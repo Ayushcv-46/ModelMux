@@ -21,6 +21,7 @@ COPY --chown=appuser:appgroup app ./app
 COPY --chown=appuser:appgroup static ./static
 COPY --chown=appuser:appgroup scripts ./scripts
 COPY --chown=appuser:appgroup config.yaml ./config.yaml
+COPY --chown=appuser:appgroup config.mock.yaml ./config.mock.yaml
 
 # Ensure appuser can create and write SQLite modelmux.db inside /app
 RUN chown appuser:appgroup /app

@@ -1,0 +1,42 @@
+# Mock-only zero-key quickstart configuration (Day 53).
+# Requires no Gemini or Groq API keys and no local Ollama installation.
+# Set CONFIG_PATH=config.yaml in .env to switch to hosted/local LLM providers.
+
+routing:
+  strategy: priority
+  priority:
+    - mock
+
+reliability:
+  total_timeout_seconds: 10.0
+  max_attempts: 2
+  base_delay: 0.1
+  max_delay: 1.0
+  circuit_breaker_failure_threshold: 3
+  circuit_breaker_recovery_timeout: 30.0
+
+redis:
+  url: "redis://localhost:6379/0"
+  connect_timeout: 2.0
+
+rate_limit:
+  failure_policy: fail_open
+
+cache:
+  enabled: true
+  ttl_seconds: 300
+  failure_policy: fail_open
+
+providers:
+  mock:
+    timeout_seconds: 5.0
+    models:
+      - mock-1
+
+prices:
+  mock-1:
+    provider: mock
+    input_per_1m: 0.50
+    output_per_1m: 1.50
+    effective_date: "2026-01-01"
+    is_estimated_equivalent: true

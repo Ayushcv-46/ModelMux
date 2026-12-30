@@ -145,9 +145,10 @@ class AppConfig(BaseModel):
         return mapping
 
 
-def load_yaml_config(config_path: str | Path = "config.yaml") -> AppConfig:
-    """Read and validate config.yaml. Falls back to default AppConfig if file is missing."""
-    p = Path(config_path)
+def load_yaml_config(config_path: str | Path | None = None) -> AppConfig:
+    """Read and validate YAML config (defaults to CONFIG_PATH env var or config.yaml)."""
+    resolved = config_path if config_path is not None else os.getenv("CONFIG_PATH", "config.yaml")
+    p = Path(resolved)
     if not p.is_file():
         return AppConfig()
     try:
