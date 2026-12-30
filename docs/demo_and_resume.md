@@ -1,106 +1,10 @@
-# ModelMux — 2-Minute Demo Script, Resume Bullets & Interview Guide (Day 60)
+# ModelMux — Resume Bullets & Interview Guide (Day 60)
 
-All commands, numbers, and claims below are grounded in real measurements recorded in this repository ([loadtests/results.md](../loadtests/results.md), [docs/dashboard.png](dashboard.png), and GitHub Actions CI run `#4` on `main`).
-
----
-
-## 1. Two-Minute Live Demo Script
-
-### Pre-Recording Setup (before hitting Record)
-```powershell
-docker compose up -d --build
-docker compose ps   # wait until app, postgres, and redis are healthy
-
-# Seed one normal key (60 req/min) and one tight key (2 req/min) for the 429 demo
-docker compose exec app python scripts/seed_demo.py --name demo-video-key --tenant demo-video --rate-limit 60
-docker compose exec app python scripts/seed_demo.py --name throttle-demo-key --tenant throttle-demo --rate-limit 2
-```
-Export both keys in your recording terminal (never show `.env` or secrets on screen):
-```powershell
-$env:DEMO_KEY = "<PASTE_DEMO_VIDEO_KEY>"
-$env:THROTTLE_KEY = "<PASTE_THROTTLE_DEMO_KEY>"
-```
-Have two browser tabs ready: `http://127.0.0.1:8080/dashboard` (authenticated with `Admin Secret`) and `https://github.com/Ayushcv-46/ModelMux/actions`.
-
-### Beat-by-Beat Script (`0:00` – `2:00`)
-
-#### `0:00–0:20` — Startup & Health
-*"ModelMux is an async multi-provider LLM gateway running FastAPI, PostgreSQL 16, and Redis 7 in Docker Compose."*
-```powershell
-docker compose ps
-curl.exe -s http://127.0.0.1:8080/health
-```
-Show: all 3 containers **`healthy`**, `{"status":"ok","redis":"up"}`.
-
-#### `0:20–0:40` — Successful Request with Correlation ID
-*"Every request gets a correlation ID, SHA-256 key auth, and atomic Redis rate-limit headers."*
-```powershell
-curl.exe -i -X POST http://127.0.0.1:8080/v1/chat `
-  -H "Authorization: Bearer $env:DEMO_KEY" `
-  -H "X-Request-Id: demo_001" `
-  -H "Content-Type: application/json" `
-  -d "{\"messages\":[{\"role\":\"user\",\"content\":\"Explain circuit breakers in one line.\"}],\"temperature\":0}"
-```
-Point out: HTTP `200`, `X-RateLimit-Remaining`, `"provider":"mock"`, `"cache_hit":false`.
-
-#### `0:40–1:00` — Repeat Call: Exact-Match Cache Hit vs. Miss
-*"Repeating the same deterministic prompt skips the provider via our tenant-scoped SHA-256 Redis cache."*
-```powershell
-curl.exe -s -X POST http://127.0.0.1:8080/v1/chat `
-  -H "Authorization: Bearer $env:DEMO_KEY" `
-  -H "X-Request-Id: demo_002" `
-  -H "Content-Type: application/json" `
-  -d "{\"messages\":[{\"role\":\"user\",\"content\":\"Explain circuit breakers in one line.\"}],\"temperature\":0}"
-```
-Point out: `"cache_hit":true`, sub-millisecond/low-ms latency (vs. `200–1000 ms` Mock miss), billed at `$0.000000` on the dashboard.
-
-#### `1:00–1:20` — Rate Limiting (`HTTP 429` + `Retry-After`)
-*"Using a 2 req/min key, the third burst call is rejected atomically by Redis + Lua before touching routing or providers."*
-```powershell
-1..3 | ForEach-Object {
-  curl.exe -s -o NUL -w "Call $_ -> HTTP %{http_code}`n" -X POST http://127.0.0.1:8080/v1/chat `
-    -H "Authorization: Bearer $env:THROTTLE_KEY" `
-    -H "Content-Type: application/json" `
-    -d "{\"messages\":[{\"role\":\"user\",\"content\":\"Burst check $_\"}],\"temperature\":0.7}"
-}
-curl.exe -i -X POST http://127.0.0.1:8080/v1/chat `
-  -H "Authorization: Bearer $env:THROTTLE_KEY" `
-  -H "Content-Type: application/json" `
-  -d "{\"messages\":[{\"role\":\"user\",\"content\":\"Show 429 headers\"}],\"temperature\":0.7}"
-```
-Point out: `HTTP 429 Too Many Requests`, `Retry-After`, `X-RateLimit-Remaining: 0`.
-
-#### `1:20–1:40` — Forced Outage & Circuit Breaker (`OPEN`)
-*"Now I inject 100% Mock provider failures to show bounded retries and the circuit breaker opening."*
-```powershell
-$env:MOCK_FAILURE_RATE = "1.0"
-docker compose up -d --force-recreate app
-# After ~4s when /health is ok, fire 5 requests to trip threshold=3
-1..5 | ForEach-Object {
-  curl.exe -s -o NUL -w "Call $_ -> HTTP %{http_code} (%{time_total}s)`n" -X POST http://127.0.0.1:8080/v1/chat `
-    -H "Authorization: Bearer $env:DEMO_KEY" `
-    -H "Content-Type: application/json" `
-    -d "{\"messages\":[{\"role\":\"user\",\"content\":\"Outage test $_\"}],\"temperature\":0.7}"
-}
-curl.exe -s -H "X-Admin-Secret: modelmux-admin-secret-dev" http://127.0.0.1:8080/v1/stats/breakers
-```
-Refresh `/dashboard` to show the **`mock` badge flipped to `OPEN`**, then restore healthy mode:
-```powershell
-Remove-Item Env:MOCK_FAILURE_RATE -ErrorAction SilentlyContinue
-docker compose up -d --force-recreate app
-```
-*(In our Day 55 10-user outage benchmark, fail-fast dropped `p50` from `640 ms` → `22 ms` and `p95` from `1000 ms` → `79 ms`.)*
-
-#### `1:40–2:00` — Dashboard, Benchmarks & Green CI
-1. Show `/dashboard`: `9,001` recorded requests, error rate, cache hits (`0–1 ms` `HIT` vs. `622–890 ms` `MISS`), provider p50/p95 bars, per-key cost table, and breaker state.
-2. Flash the README Day 56 before/after table (`50` users: `QueuePool` deadlock → `649` reqs at `21.70 RPS`, `0%` errors; `100` users: `1,241` reqs at `41.20 RPS`, `0%` errors; `200` users: `1,370` reqs at `45.35 RPS`, `0%` errors).
-3. Flash GitHub Actions `CI #4`: green badge, Ruff lint/format, `279` pytest tests (`0` skipped against live PostgreSQL `16` + Redis `7`), and Docker container smoke test.
-
-*(Optional cleanup after recording: `docker compose down` — keeps volumes intact.)*
+All numbers and claims below are grounded in real measurements recorded in this repository ([loadtests/results.md](../loadtests/results.md), [docs/dashboard.png](dashboard.png), and GitHub Actions CI run `#4` on `main`).
 
 ---
 
-## 2. Resume Bullets (Verified Numbers Only)
+## 1. Resume Bullets (Verified Numbers Only)
 
 **Full 4-bullet project entry:**
 > **ModelMux — Async Multi-Provider LLM Gateway** | *Python, FastAPI, PostgreSQL, Redis, Docker, GitHub Actions*
@@ -115,7 +19,7 @@ docker compose up -d --force-recreate app
 
 ---
 
-## 3. Quick Interview Q&A Cheat Sheet
+## 2. Quick Interview Q&A Cheat Sheet
 
 1. **Why token bucket over fixed window, and why Redis + Lua?**
    Token bucket allows controlled bursts while smoothing steady-state rate (no double-burst boundary spikes). Running the read–refill–decrement–write inside a single Lua script executes atomically in Redis using Redis server `TIME`, preventing race conditions across concurrent requests and workers.
