@@ -99,3 +99,46 @@ $env:TEST_DATABASE_URL="postgresql+psycopg://modelmux:<PASSWORD>@127.0.0.1:5432/
 .\venv\Scripts\python.exe -m pytest tests/test_db_postgres_compat.py -v
 Remove-Item Env:TEST_DATABASE_URL
 ```
+
+## Load Testing Setup (Day 54)
+Locust is kept as a dev-only dependency in [requirements-dev.txt](requirements-dev.txt) so it is not installed in the production Docker image.
+
+### 1. Install dev dependency
+```powershell
+.\venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+```
+
+### 2. Start ModelMux in mock-only mode
+Either use Docker Compose (port `8080`, defaults to `CONFIG_PATH=config.mock.yaml`):
+```powershell
+docker compose up -d
+```
+Or run Uvicorn locally (port `8000`):
+```powershell
+$env:CONFIG_PATH = "config.mock.yaml"
+.\venv\Scripts\uvicorn.exe app.main:app --host 127.0.0.1 --port 8000
+```
+
+### 3. Create a high-rate-limit key (avoids HTTP 429 distortion)
+The default Day 53 `demo-key` is capped at `60 req/min`, which throttles 10 concurrent users sending a request every 1–2s. Seed a dedicated load-test key with a higher limit:
+```powershell
+# Docker Compose
+docker compose exec app python scripts/seed_demo.py --name loadtest-key --tenant loadtest --rate-limit 10000
+
+# Local Uvicorn
+.\venv\Scripts\python.exe scripts/seed_demo.py --name loadtest-key --tenant loadtest --rate-limit 10000
+```
+
+### 4. Run Locust (Web UI or headless)
+Export the printed key via `MODELMUX_API_KEY` (never hardcode it in [loadtests/locustfile.py](loadtests/locustfile.py)):
+```powershell
+$env:MODELMUX_API_KEY = "<YOUR_LOADTEST_API_KEY>"
+
+# Web UI (open http://127.0.0.1:8089, set 10 users, spawn rate 2)
+.\venv\Scripts\locust.exe -f loadtests/locustfile.py --host http://127.0.0.1:8080
+
+# Headless 10-user smoke test (use http://127.0.0.1:8000 for local Uvicorn)
+.\venv\Scripts\locust.exe -f loadtests/locustfile.py --host http://127.0.0.1:8080 --headless -u 10 -r 2 -t 30s --only-summary
+```
+
+The scenario sends `temperature: 0.7` with unique `X-Request-Id` headers to bypass exact-match Redis caching, asserts `provider == "mock"` so external LLM quotas are never touched, and reports any HTTP `429` or unexpected `cache_hit: true` as a failure.

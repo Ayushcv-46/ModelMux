@@ -1,0 +1,2 @@
+# Development & load-testing dependencies (kept out of production requirements.txt)
+locust==2.49.0
