@@ -122,10 +122,13 @@ class GroqProvider(BaseProvider):
         tokens_in = usage.get("prompt_tokens", 0) or 0
         tokens_out = usage.get("completion_tokens", 0) or 0
 
+        reason = choices[0].get("finish_reason") if choices else None
         return ChatResponse(
+            finish_reason=reason if reason in ("stop", "length", "content_filter") else None,
             text=text,
             provider=self.name,
             model=model_name,
+            reported_model=data.get("model"),
             tokens_in=tokens_in,
             tokens_out=tokens_out,
             latency_ms=latency_ms,

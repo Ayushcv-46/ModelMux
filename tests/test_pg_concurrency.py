@@ -23,9 +23,10 @@ from sqlalchemy.orm import sessionmaker
 
 from app.auth import create_api_key, get_current_api_key
 from app.db import RequestLog, get_db, init_db, normalize_database_url
-from app.main import app, get_provider, get_rate_limiter, get_response_cache
+from app.main import app, get_provider, get_rate_limiter, get_response_cache, get_router
 from app.providers.mock import MockProvider
 from app.ratelimit import InMemoryRateLimiter
+from app.routing.router import Router
 
 CONCURRENT_REQUESTS = 40
 POOL_SIZE = 5
@@ -73,12 +74,14 @@ def _drop_isolated_database(admin_url: str, db_name: str) -> None:
     reason="Set TEST_DATABASE_URL to run live PostgreSQL concurrency regression test.",
 )
 @pytest.mark.asyncio
-async def test_postgresql_concurrent_chat_releases_connections():
+@pytest.mark.parametrize("path", ["/v1/chat", "/v1/chat/completions"])
+async def test_postgresql_concurrent_chat_releases_connections(path, monkeypatch):
     """
     40 concurrent authenticated POST /v1/chat requests with a 0.25s Mock provider
     must succeed on a 15-connection QueuePool without timeouts, deadlocks, missing
     logs, or leaked/idle-in-transaction PostgreSQL connections.
     """
+    monkeypatch.setenv("CONFIG_PATH", "config.mock.yaml")
     base_url = normalize_database_url(os.environ["TEST_DATABASE_URL"])
     admin_url, test_url, db_name = _create_isolated_database(base_url)
 
@@ -121,6 +124,7 @@ async def test_postgresql_concurrent_chat_releases_connections():
         app.dependency_overrides.pop(get_current_api_key, None)
         app.dependency_overrides[get_db] = override_get_db
         app.dependency_overrides[get_provider] = lambda: slow_mock
+        app.dependency_overrides[get_router] = lambda: Router({"mock": slow_mock})
         app.dependency_overrides[get_rate_limiter] = lambda: in_mem_limiter
         app.dependency_overrides[get_response_cache] = lambda: None
 
@@ -130,6 +134,7 @@ async def test_postgresql_concurrent_chat_releases_connections():
             "Content-Type": "application/json",
         }
         payload = {
+            "model": "mock-1",
             "messages": [{"role": "user", "content": "Concurrency regression test"}],
             "temperature": 0.7,
             "max_tokens": 32,
@@ -137,7 +142,7 @@ async def test_postgresql_concurrent_chat_releases_connections():
 
         async def send_one(client: httpx.AsyncClient, req_id: str) -> httpx.Response:
             return await client.post(
-                "/v1/chat",
+                path,
                 json=payload,
                 headers={**headers_base, "X-Request-Id": req_id},
             )
@@ -153,8 +158,12 @@ async def test_postgresql_concurrent_chat_releases_connections():
         for resp in responses:
             assert resp.status_code == 200, f"Unexpected {resp.status_code}: {resp.text}"
             body = resp.json()
-            assert body["provider"] == "mock"
-            assert body["cache_hit"] is False
+            if path == "/v1/chat":
+                assert body["provider"] == "mock"
+                assert body["cache_hit"] is False
+            else:
+                assert body["object"] == "chat.completion"
+                assert body["model"] == "mock-1"
 
         # Pool must have zero leaked checked-out connections after requests finish
         assert pg_engine.pool.checkedout() == 0

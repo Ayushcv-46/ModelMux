@@ -2,11 +2,19 @@
 
 [![CI](https://github.com/Ayushcv-46/ModelMux/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Ayushcv-46/ModelMux/actions/workflows/ci.yml)
 
-**ModelMux** is an async, multi-provider LLM gateway (`Mock`, `Ollama`, `Gemini`, `Groq`) built with FastAPI, SQLAlchemy, Redis, PostgreSQL, and Chart.js. It exposes one `POST /v1/chat` interface designed to stay reliable, observable, and tenant-isolated when upstream providers throttle, time out, or fail.
+**ModelMux** is an async, multi-provider LLM gateway (`Mock`, `Ollama`, `Gemini`, `Groq`) built with FastAPI, SQLAlchemy, Redis, PostgreSQL, and Chart.js. It serves native chat at `POST /v1/chat` and supports basic OpenAI-style text chat at `POST /v1/chat/completions`.
 
 - **Resilient routing:** priority, round-robin, and explicit-model strategies with bounded retries, exponential backoff + jitter, per-provider timeouts, fallback chains, and circuit breakers.
 - **Safety & tenancy:** SHA-256-hashed API keys, atomic Redis + Lua token-bucket rate limiting, tenant-scoped exact-match caching, payload caps, and sanitized error logs.
 - **Measured reliability:** `50`/`100`/`200`-user PostgreSQL load tests (`0%` errors after eliminating a `QueuePool` deadlock), circuit-breaker fail-fast (`p50` `640 ms → 22 ms`), and full GitHub Actions CI (`279` tests passing against live PostgreSQL `16` + Redis `7` + Docker smoke test).
+
+## Using an OpenAI-compatible client
+
+Set the client's base URL to `http://127.0.0.1:8080/v1`, supply a **ModelMux tenant key** as its API key, and select a configured model such as `mock-1`. The client appends `/chat/completions`. Both chat formats share rate limits, cache entries, routing, retries, fallback, circuit breakers, request logs and cost accounting.
+
+Phase 1 accepts one non-streaming text choice, system/user/assistant messages, temperature (0–2), and either token-limit spelling (`max_tokens` or `max_completion_tokens`, 1–4096, default 256). The limit is passed to the provider. Mock returns a canned reply and estimates tokens by word count. For the Financial Research Agent's Phase 2 integration, **remove `top_p`**, including any value in `model_kwargs`. The gateway's current provider adapters do not forward it. Streaming, tools, multimodal parts, native structured outputs and other extra parameters produce validation errors.
+
+See the [PowerShell and ChatOpenAI examples](docs/examples.md#openai-compatible-text-chat) for a request, response fields and finish-reason limitations.
 
 ## Dashboard Preview
 
